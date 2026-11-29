@@ -3760,6 +3760,28 @@ fun BrowserApp(
     val sysPermQueue = remember {
         mutableStateListOf<Pair<List<String>, (Set<String>) -> Unit>>()
     }
+    // The launcher callback, the launch helper and the queue
+    // drain reference each other in a cycle, and a local function
+    // may only reference functions declared before it — so the
+    // drain step is reached through this holder (the shape the
+    // pending-answer cleanup below already uses). It is assigned
+    // right after drainSysPermQueue is declared.
+    var sysPermDrainAction: () -> Unit = {}
+    val sysPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        val answer = pendingSysPermAnswer
+        val requested = pendingSysPerms
+        pendingSysPermAnswer = null
+        pendingSysPerms = emptyList()
+        val granted = requested.filter {
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context, it
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        }.toSet()
+        answer?.invoke(granted)
+        sysPermDrainAction()
+    }
     fun launchSysPermRequest(
         full: List<String>,
         missing: List<String>,
@@ -3773,7 +3795,7 @@ fun BrowserApp(
             pendingSysPermAnswer = null
             pendingSysPerms = emptyList()
             answer(emptySet())
-            drainSysPermQueue()
+            sysPermDrainAction()
         }
     }
     fun drainSysPermQueue() {
@@ -3791,21 +3813,7 @@ fun BrowserApp(
             }
         }
     }
-    val sysPermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        val answer = pendingSysPermAnswer
-        val requested = pendingSysPerms
-        pendingSysPermAnswer = null
-        pendingSysPerms = emptyList()
-        val granted = requested.filter {
-            androidx.core.content.ContextCompat.checkSelfPermission(
-                context, it
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        }.toSet()
-        answer?.invoke(granted)
-        drainSysPermQueue()
-    }
+    sysPermDrainAction = { drainSysPermQueue() }
     fun requestSysPermissions(
         perms: Array<String>,
         answer: (Set<String>) -> Unit
