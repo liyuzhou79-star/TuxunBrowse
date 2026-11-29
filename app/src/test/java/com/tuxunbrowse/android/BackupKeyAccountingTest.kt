@@ -66,6 +66,7 @@ class BackupKeyAccountingTest {
         "history" to Disposition.BACKUP,
         "compat_sites" to Disposition.BACKUP,
         "desktop_sites" to Disposition.BACKUP,
+        "site_permissions" to Disposition.BACKUP,
         "total_blocked" to Disposition.BACKUP,
         // 我的档案： its own file export/import (v0.197.0).
         "fp_custom" to Disposition.OWN_EXPORT,

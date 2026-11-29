@@ -11,6 +11,18 @@
          on startup or in the background. -->
     <uses-permission android:name="android.permission.CAMERA" />
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Location (v0.227.0): only ever requested when a web page asks
+         for its position and the user allows that site in the app's
+         own per-site prompt first. Before this version the app
+         declared no location permission at all, which silently made
+         every web geolocation request unanswerable. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Web notifications (v0.227.0, Firefox tabs): only requested
+         when a site asks for the notification permission and the
+         user allows that site first. Runtime permission on
+         Android 13+; a no-op declaration below that. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <!-- No system backup (v0.217.0 privacy audit): with backup on
          and no exclusion rules, Android's cloud backup and

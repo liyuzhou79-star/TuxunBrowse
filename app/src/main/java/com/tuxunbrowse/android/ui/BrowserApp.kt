@@ -212,6 +212,7 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
@@ -331,6 +332,12 @@ import com.tuxunbrowse.android.engine.GeckoJsPromptKind
 import com.tuxunbrowse.android.engine.GeckoSelectionMenu
 import com.tuxunbrowse.android.engine.HttpAuthRequestInfo
 import com.tuxunbrowse.android.engine.PrivacySignals
+import com.tuxunbrowse.android.engine.SitePermissionBundle
+import com.tuxunbrowse.android.engine.SitePermissionKind
+import com.tuxunbrowse.android.engine.sitePermissionBundle
+import com.tuxunbrowse.android.engine.sitePermissionHostOf
+import com.tuxunbrowse.android.engine.sitePermissionOriginOf
+import com.tuxunbrowse.android.engine.undecidedSitePermissions
 import com.tuxunbrowse.android.engine.EngineSleepCandidate
 import com.tuxunbrowse.android.engine.TabContent
 import com.tuxunbrowse.android.engine.selectSleepVictims
@@ -582,6 +589,28 @@ private fun highlightMatchedText(
 private data class SslPromptState(
     val url: String,
     val description: String,
+    val respond: (Boolean) -> Unit
+)
+
+/**
+ * A web site asking for device capabilities, waiting for the
+ * user's decision in the app's own per-site prompt (v0.227.0).
+ * [kinds] are only the kinds the user has not decided yet for
+ * [origin] — kinds already allowed ride along silently, and a
+ * remembered refusal never reaches this state at all. [note]
+ * carries the extra line a storage-access request needs (which
+ * site's data the third party wants). [remember] is false for
+ * incognito tabs: the answer then lives in the session-only map
+ * and is never written to the Store. The answer is true when the
+ * user allows (the caller then runs the system-permission step),
+ * false for refuse / dismiss / the tab going away.
+ */
+private data class SitePermissionPromptState(
+    val tabId: Int,
+    val origin: String,
+    val kinds: List<SitePermissionKind>,
+    val note: String?,
+    val remember: Boolean,
     val respond: (Boolean) -> Unit
 )
 
@@ -860,6 +889,25 @@ fun BrowserApp(
     var jsPromptRequest by remember { mutableStateOf<JsPromptState?>(null) }
     var authPromptRequest by remember { mutableStateOf<AuthPromptState?>(null) }
     var sslPromptRequest by remember { mutableStateOf<SslPromptState?>(null) }
+    // Per-site permission layer (v0.227.0): the prompt on stage,
+    // the queue behind it (a page can ask while another page's
+    // dialog owns the stage — it waits, like the clipboard queue,
+    // instead of being refused), and the incognito session's own
+    // decision map, which is deliberately plain memory: closing
+    // the last incognito tab forgets every answer it collected.
+    var sitePermissionPrompt by remember {
+        mutableStateOf<SitePermissionPromptState?>(null)
+    }
+    val sitePermissionQueue = remember {
+        mutableStateListOf<SitePermissionPromptState>()
+    }
+    val incognitoSitePermissions = remember {
+        mutableMapOf<String, MutableMap<SitePermissionKind, Boolean>>()
+    }
+    // Page-touch counter (v0.227.0): TabController reports a
+    // finger landing on the page; the shells watch this to hand
+    // address-bar focus (and the keyboard) back to the page.
+    var pageTouchTick by remember { mutableStateOf(0) }
     // The tab whose page resources the sniffer screen is showing.
     var sniffTabId by remember { mutableStateOf(-1) }
     // The tab waiting on the screenshot save/share dialog.
@@ -1361,26 +1409,18 @@ fun BrowserApp(
         String, String, (Boolean) -> Unit
     ) -> Unit = { _, _, respond -> respond(false) }
 
-    // Web pages asking for the camera/microphone (WebView side) land
-    // here; wired up below next to the system-permission launcher. The
-    // default denies so a page is never left waiting.
-    var webPermissionHandler: (android.webkit.PermissionRequest) -> Unit =
-        { request -> request.deny() }
-
-    // The same for Gecko tabs, split by GeckoView's three callbacks;
-    // wired up below. Defaults refuse everything.
+    // Web pages asking for device capabilities (camera,
+    // microphone, location, notifications, …) are handled by the
+    // per-site permission layer further below
+    // (handleWebPermissionRequest / handleWebGeolocationRequest /
+    // handleGeckoContentPermission / handleGeckoMediaPermission,
+    // all funnelled through requestSitePermission). The Gecko
+    // Android-permission callback stays a plain holder: it carries
+    // no site context, it only runs the system request. Its
+    // default rejects so a page is never left waiting.
     var geckoAndroidPermHandler: (
         Array<String>, GeckoSession.PermissionDelegate.Callback
     ) -> Unit = { _, callback -> callback.reject() }
-    var geckoContentPermHandler: (
-        GeckoSession.PermissionDelegate.ContentPermission
-    ) -> Int = { GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY }
-    var geckoMediaPermHandler: (
-        String,
-        Array<GeckoSession.PermissionDelegate.MediaSource>?,
-        Array<GeckoSession.PermissionDelegate.MediaSource>?,
-        GeckoSession.PermissionDelegate.MediaCallback
-    ) -> Unit = { _, _, _, callback -> callback.reject() }
 
     // Pages asking for a new window (target=_blank / window.open) land
     // here: WebView tabs report just the target URL; Gecko tabs hand
@@ -1417,6 +1457,9 @@ fun BrowserApp(
         if (jsPromptRequest != null || authPromptRequest != null ||
             sslPromptRequest != null
         ) return
+        // The per-site permission prompt holds the stage too
+        // (v0.227.0), same one-dialog rule.
+        if (sitePermissionPrompt != null) return
         // The two page menus hold the stage too (v0.122.0): a queued
         // clipboard prompt must not pop up over a long-press or
         // selection menu the user is still deciding on.
@@ -1469,6 +1512,7 @@ fun BrowserApp(
         )
         if (geckoClipboardPermission == null && jsPromptRequest == null &&
             authPromptRequest == null && sslPromptRequest == null &&
+            sitePermissionPrompt == null &&
             pageContextMenu == null && geckoSelectionMenu == null
         ) {
             geckoClipboardPermission = state
@@ -1479,6 +1523,132 @@ fun BrowserApp(
             // queue — promotion re-checks the stage is free, the tab
             // is still there and still active before showing.
             geckoClipboardQueue.add(state)
+        }
+    }
+
+    // ---- Per-site permission layer (v0.227.0) ----
+    // The one funnel every engine permission path runs through
+    // (WebView media + geolocation, Gecko content + media): the
+    // remembered per-origin decision rules first, the app's own
+    // prompt second, and only then does the caller run the system
+    // runtime permission. A remembered refusal answers at once
+    // with no dialog; a background tab's request is refused
+    // without a prompt (the clipboard rule); a request that
+    // arrives while another page dialog owns the stage waits in
+    // the queue. Fingerprint tabs never enter: the caller answers
+    // them from the fingerprint payload's own rules.
+
+    fun sitePermissionStageBusy(): Boolean =
+        sitePermissionPrompt != null || jsPromptRequest != null ||
+            authPromptRequest != null || sslPromptRequest != null ||
+            geckoClipboardPermission != null ||
+            pageContextMenu != null || geckoSelectionMenu != null
+
+    fun promoteNextSitePermissionPrompt() {
+        if (sitePermissionStageBusy()) return
+        while (sitePermissionQueue.isNotEmpty()) {
+            val next = sitePermissionQueue.removeAt(0)
+            val alive = (tabs + fpTabs).any { it.id == next.tabId }
+            if (alive && (next.tabId == activeTabId ||
+                    next.tabId == activeFpTabId)
+            ) {
+                sitePermissionPrompt = next
+                return
+            }
+            next.respond(false)
+        }
+    }
+
+    fun answerSitePermissionPrompt(
+        allow: Boolean,
+        rememberChoice: Boolean
+    ) {
+        val current = sitePermissionPrompt ?: return
+        sitePermissionPrompt = null
+        if (rememberChoice) {
+            for (kind in current.kinds) {
+                if (current.remember) {
+                    store.setSitePermission(
+                        current.origin, kind, allow
+                    )
+                } else {
+                    incognitoSitePermissions.getOrPut(
+                        current.origin
+                    ) { mutableMapOf() }[kind] = allow
+                }
+            }
+        }
+        current.respond(allow)
+        promoteNextSitePermissionPrompt()
+        promoteNextClipboardPermission()
+    }
+
+    fun denySitePermissionsForTab(tabId: Int) {
+        val queued = sitePermissionQueue.filter { it.tabId == tabId }
+        if (queued.isNotEmpty()) {
+            sitePermissionQueue.removeAll(queued)
+            queued.forEach { it.respond(false) }
+        }
+        if (sitePermissionPrompt?.tabId == tabId) {
+            answerSitePermissionPrompt(
+                allow = false, rememberChoice = false
+            )
+        }
+    }
+
+    /**
+     * Ask the layer about [kinds] for the site at [rawOrigin] on
+     * behalf of [tab]. [respond] fires exactly once with the
+     * layer's answer: true means "the user / the remembered
+     * decision allows this site" — the caller still runs the
+     * system permission step and grants only what the system
+     * allows. False refuses the request outright.
+     */
+    fun requestSitePermission(
+        tab: BrowserTab?,
+        fingerprint: Boolean,
+        rawOrigin: String?,
+        kinds: List<SitePermissionKind>,
+        note: String? = null,
+        respond: (Boolean) -> Unit
+    ) {
+        if (tab == null || fingerprint || kinds.isEmpty()) {
+            respond(false)
+            return
+        }
+        val origin = sitePermissionOriginOf(rawOrigin)
+        if (origin == null) {
+            respond(false)
+            return
+        }
+        val remembered: (SitePermissionKind) -> Boolean? = { kind ->
+            if (tab.incognito) {
+                incognitoSitePermissions[origin]?.get(kind)
+            } else {
+                store.rememberedSitePermission(origin, kind)
+            }
+        }
+        when (sitePermissionBundle(remembered, kinds)) {
+            SitePermissionBundle.DENY -> respond(false)
+            SitePermissionBundle.PROCEED -> respond(true)
+            SitePermissionBundle.PROMPT -> {
+                val state = SitePermissionPromptState(
+                    tabId = tab.id,
+                    origin = origin,
+                    kinds = undecidedSitePermissions(remembered, kinds),
+                    note = note,
+                    remember = !tab.incognito,
+                    respond = respond
+                )
+                val isActive = tab.id == activeTabId ||
+                    tab.id == activeFpTabId
+                when {
+                    !isActive -> respond(false)
+                    !sitePermissionStageBusy() ->
+                        sitePermissionPrompt = state
+                    else -> sitePermissionQueue.add(state)
+                }
+            }
         }
     }
 
@@ -1577,7 +1747,15 @@ fun BrowserApp(
             onFileChooserRequest = { params, callback ->
                 fileChooserHandler(params, callback)
             },
-            onWebPermissionRequest = { request -> webPermissionHandler(request) },
+            onWebPermissionRequest = { request ->
+                handleWebPermissionRequest(created, fingerprint, request)
+            },
+            onWebGeolocationRequest = { origin, respond ->
+                handleWebGeolocationRequest(
+                    created, fingerprint, origin, respond
+                )
+            },
+            onPageTouch = { pageTouchTick++ },
             onGeckoFileChooserRequest = { prompt, respond ->
                 geckoFileChooserHandler(prompt, respond)
             },
@@ -1591,9 +1769,15 @@ fun BrowserApp(
             onGeckoAndroidPermissions = { perms, callback ->
                 geckoAndroidPermHandler(perms, callback)
             },
-            onGeckoContentPermission = { perm -> geckoContentPermHandler(perm) },
+            onGeckoContentPermission = { perm, respond ->
+                handleGeckoContentPermission(
+                    created, fingerprint, perm, respond
+                )
+            },
             onGeckoMediaPermission = { uri, video, audio, callback ->
-                geckoMediaPermHandler(uri, video, audio, callback)
+                handleGeckoMediaPermission(
+                    created, fingerprint, uri, video, audio, callback
+                )
             },
             onNewWindowRequest = { target ->
                 created?.let { newWindowHandler(it, target) }
@@ -1833,6 +2017,9 @@ fun BrowserApp(
             // Engine already gone; nothing left to answer.
         }
         sslPromptRequest = null
+        // Per-site permission prompts for the removed tab get
+        // their refuse answer too (v0.227.0).
+        denySitePermissionsForTab(tabId)
         pendingEngineAnswersCleanup()
         if (force || geckoSelectionMenu?.tabId == tabId) {
             geckoSelectionMenu = null
@@ -2976,7 +3163,8 @@ fun BrowserApp(
             bookmarkFolders = allBookmarkFolders(
                 bookmarksSnapshot, foldersSnapshot
             ),
-            totalBlocked = store.totalBlocked
+            totalBlocked = store.totalBlocked,
+            sitePermissions = store.loadSitePermissions()
         )
         val fileName = "tuxunbrowse-backup.json"
         // MediaStore cleanup (v0.107.0 release audit): the insert
@@ -3168,9 +3356,22 @@ fun BrowserApp(
             store.restoreBlockedStats(total)
             restoredBlocked = true
         }
+        // Site permission decisions (v0.227.0) merge per
+        // (origin, kind) pair: the backup fills only pairs this
+        // device has not decided yet — a decision made here is
+        // never flipped by a restore.
+        var addedSitePerms = 0
+        data.sitePermissions.forEach { (origin, kinds) ->
+            kinds.forEach { (kind, allowed) ->
+                if (store.rememberedSitePermission(origin, kind) == null) {
+                    store.setSitePermission(origin, kind, allowed)
+                    addedSitePerms++
+                }
+            }
+        }
         if (data.settings.overwriteSummary().isNotEmpty() ||
             addedCompat > 0 || addedDesktop > 0 ||
-            restoredBlocked
+            restoredBlocked || addedSitePerms > 0
         ) {
             // The store was just rewritten behind the settings
             // page's back: sync this level's search-engine mirror at
@@ -3185,6 +3386,7 @@ fun BrowserApp(
             (if (addedCompat > 0) "、兼容名单 +$addedCompat 个" else "") +
             (if (addedDesktop > 0) "、桌面版站点 +$addedDesktop 个" else "") +
             (if (addedFolders > 0) "、书签文件夹 +$addedFolders 个" else "") +
+            (if (addedSitePerms > 0) "、网站权限 +$addedSitePerms 条" else "") +
             (if (restoredBlocked) "、拦截统计已按备份恢复" else "")
     }
 
@@ -3502,6 +3704,7 @@ fun BrowserApp(
     sslErrorHandler = { failedUrl, description, respond ->
         if (sslPromptRequest != null || authPromptRequest != null ||
             jsPromptRequest != null || geckoClipboardPermission != null ||
+            sitePermissionPrompt != null ||
             pageContextMenu != null || geckoSelectionMenu != null
         ) {
             respond(false)
@@ -3510,16 +3713,27 @@ fun BrowserApp(
         }
     }
 
-    // ---- Web page camera / microphone permissions (both engines) ----
-    // The system is only ever asked when a page itself asks first, and
-    // a page only gets the camera/microphone for the parts the user
-    // actually granted. One system request at a time: a request that
-    // arrives while the system dialog is up is refused at once (with a
-    // plain-language toast) instead of queueing behind it.
+    // ---- Web page device permissions (both engines) ----
+    // The system is only ever asked when a page itself asks first
+    // (and, since v0.227.0, only after the app's own per-site
+    // layer has allowed the site), and a page only gets the
+    // devices for the parts the user actually granted. One system
+    // request at a time: a request that arrives while the system
+    // dialog is up QUEUES behind it (v0.227.0 — it used to be
+    // refused with a toast, which could falsely deny a second
+    // half of one page flow, e.g. Gecko asking for the Android
+    // location permission beside the content permission). The
+    // answer's granted set is always computed over the caller's
+    // FULL request, so a permission that was already granted
+    // before the dialog counts as granted (before v0.227.0 only
+    // the just-requested subset was reported back).
     var pendingSysPermAnswer by remember {
         mutableStateOf<((Set<String>) -> Unit)?>(null)
     }
     var pendingSysPerms by remember { mutableStateOf<List<String>>(emptyList()) }
+    val sysPermQueue = remember {
+        mutableStateListOf<Pair<List<String>, (Set<String>) -> Unit>>()
+    }
     val sysPermLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
     ) {
@@ -3533,6 +3747,38 @@ fun BrowserApp(
             ) == android.content.pm.PackageManager.PERMISSION_GRANTED
         }.toSet()
         answer?.invoke(granted)
+        drainSysPermQueue()
+    }
+    fun launchSysPermRequest(
+        full: List<String>,
+        missing: List<String>,
+        answer: (Set<String>) -> Unit
+    ) {
+        pendingSysPermAnswer = answer
+        pendingSysPerms = full
+        try {
+            sysPermLauncher.launch(missing.toTypedArray())
+        } catch (t: Throwable) {
+            pendingSysPermAnswer = null
+            pendingSysPerms = emptyList()
+            answer(emptySet())
+            drainSysPermQueue()
+        }
+    }
+    fun drainSysPermQueue() {
+        while (pendingSysPermAnswer == null && sysPermQueue.isNotEmpty()) {
+            val (full, answer) = sysPermQueue.removeAt(0)
+            val missing = full.filter {
+                androidx.core.content.ContextCompat.checkSelfPermission(
+                    context, it
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            }
+            if (missing.isEmpty()) {
+                answer(full.toSet())
+            } else {
+                launchSysPermRequest(full, missing, answer)
+            }
+        }
     }
     fun requestSysPermissions(
         perms: Array<String>,
@@ -3545,24 +3791,9 @@ fun BrowserApp(
         }
         when {
             missing.isEmpty() -> answer(perms.toSet())
-            pendingSysPermAnswer != null -> {
-                android.widget.Toast.makeText(
-                    context, "上一个权限申请还没处理完，这个先拒绝了，请重试",
-                    android.widget.Toast.LENGTH_LONG
-                ).show()
-                answer(emptySet())
-            }
-            else -> {
-                pendingSysPermAnswer = answer
-                pendingSysPerms = missing
-                try {
-                    sysPermLauncher.launch(missing.toTypedArray())
-                } catch (t: Throwable) {
-                    pendingSysPermAnswer = null
-                    pendingSysPerms = emptyList()
-                    answer(emptySet())
-                }
-            }
+            pendingSysPermAnswer != null ->
+                sysPermQueue.add(perms.toList() to answer)
+            else -> launchSysPermRequest(perms.toList(), missing, answer)
         }
     }
 
@@ -3587,6 +3818,16 @@ fun BrowserApp(
         }
         pendingSysPermAnswer = null
         pendingSysPerms = emptyList()
+        // Queued system-permission requests (v0.227.0) get the
+        // same cancel answer, so no caller waits forever.
+        while (sysPermQueue.isNotEmpty()) {
+            val (_, queuedAnswer) = sysPermQueue.removeAt(0)
+            try {
+                queuedAnswer.invoke(emptySet())
+            } catch (t: Throwable) {
+                // Engine already gone; nothing left to answer.
+            }
+        }
     }
 
     // Recreation safety net for pending page callbacks (v0.34.0
@@ -3638,6 +3879,24 @@ fun BrowserApp(
                 // Engine already gone; nothing left to answer.
             }
             sslPromptRequest = null
+            // Per-site permission prompts (v0.227.0): the one on
+            // stage and everything queued behind it get their
+            // refuse answer, so no engine callback outlives the
+            // composition.
+            try {
+                sitePermissionPrompt?.respond?.invoke(false)
+            } catch (t: Throwable) {
+                // Engine already gone; nothing left to answer.
+            }
+            sitePermissionPrompt = null
+            while (sitePermissionQueue.isNotEmpty()) {
+                val queued = sitePermissionQueue.removeAt(0)
+                try {
+                    queued.respond(false)
+                } catch (t: Throwable) {
+                    // Engine already gone; nothing left to answer.
+                }
+            }
             // Engine teardown on the way out (v0.35.0): this
             // composition only leaves when the activity itself is
             // destroyed (the user swipes the app away, or a
@@ -3827,52 +4086,310 @@ fun BrowserApp(
     // still the active one, denying cleanly otherwise).
     LaunchedEffect(
         jsPromptRequest, authPromptRequest, sslPromptRequest,
+        sitePermissionPrompt,
         pageContextMenu, geckoSelectionMenu
     ) {
         if (jsPromptRequest == null && authPromptRequest == null &&
-            sslPromptRequest == null && pageContextMenu == null &&
-            geckoSelectionMenu == null
+            sslPromptRequest == null && sitePermissionPrompt == null &&
+            pageContextMenu == null && geckoSelectionMenu == null
         ) {
+            promoteNextSitePermissionPrompt()
             promoteNextClipboardPermission()
         }
     }
 
-    webPermissionHandler = { request ->
+    // ---- Engine permission entry points (v0.227.0) ----
+    // Every path funnels through requestSitePermission first; an
+    // allowed site then runs the system-permission step and gets
+    // only what the system granted. The pre-v0.227.0 shape asked
+    // the system directly with no per-site question, so any site
+    // could use the camera once any site had been granted it —
+    // and geolocation could never be granted at all (no manifest
+    // permission, a Gecko handler that could only deny, and the
+    // WebView switch off).
+
+    fun sitePermissionDeniedToast(what: String) {
+        android.widget.Toast.makeText(
+            context, "没有拿到${what}权限，网页的这个功能用不了",
+            android.widget.Toast.LENGTH_LONG
+        ).show()
+    }
+
+    /** The system location step both engines share. */
+    fun withSystemLocation(answer: (Boolean) -> Unit) {
+        requestSysPermissions(
+            arrayOf(
+                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                android.Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+        ) { granted ->
+            val ok =
+                android.Manifest.permission.ACCESS_FINE_LOCATION in granted ||
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION in granted
+            if (!ok) sitePermissionDeniedToast("定位")
+            answer(ok)
+        }
+    }
+
+    fun handleWebPermissionRequest(
+        tab: BrowserTab?,
+        fingerprint: Boolean,
+        request: android.webkit.PermissionRequest
+    ) {
         val resources = request.resources?.toList() ?: emptyList()
-        val needed = buildList {
+        // Protected media (DRM playback identifiers) exposes no
+        // sensor and no user data; it is granted without a
+        // prompt — the same disposition as Gecko's
+        // media-key-system permission below.
+        val protectedMedia =
+            android.webkit.PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID in resources
+        val kinds = buildList {
             if (android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE in resources) {
-                add(android.Manifest.permission.CAMERA)
+                add(SitePermissionKind.CAMERA)
             }
             if (android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE in resources) {
-                add(android.Manifest.permission.RECORD_AUDIO)
+                add(SitePermissionKind.MICROPHONE)
+            }
+            if (android.webkit.PermissionRequest.RESOURCE_MIDI_SYSEX in resources) {
+                add(SitePermissionKind.MIDI)
             }
         }
-        requestSysPermissions(needed.toTypedArray()) { granted ->
+        fun finish(grantedKinds: Set<SitePermissionKind>) {
             val grantedResources = resources.filter { res ->
                 when (res) {
                     android.webkit.PermissionRequest.RESOURCE_VIDEO_CAPTURE ->
-                        android.Manifest.permission.CAMERA in granted
+                        SitePermissionKind.CAMERA in grantedKinds
                     android.webkit.PermissionRequest.RESOURCE_AUDIO_CAPTURE ->
-                        android.Manifest.permission.RECORD_AUDIO in granted
+                        SitePermissionKind.MICROPHONE in grantedKinds
+                    android.webkit.PermissionRequest.RESOURCE_MIDI_SYSEX ->
+                        SitePermissionKind.MIDI in grantedKinds
+                    android.webkit.PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID ->
+                        protectedMedia
                     else -> false
                 }
             }
-            when {
-                grantedResources.isEmpty() -> {
-                    request.deny()
-                    android.widget.Toast.makeText(
-                        context, "没有拿到摄像头或麦克风权限，网页的这个功能用不了",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
+            if (grantedResources.isEmpty()) {
+                request.deny()
+            } else {
+                request.grant(grantedResources.toTypedArray())
+            }
+        }
+        if (kinds.isEmpty()) {
+            finish(emptySet())
+            return
+        }
+        requestSitePermission(
+            tab, fingerprint, request.origin?.toString(), kinds
+        ) { siteAllowed ->
+            if (!siteAllowed) {
+                finish(emptySet())
+                return@requestSitePermission
+            }
+            val needed = buildList {
+                if (SitePermissionKind.CAMERA in kinds) {
+                    add(android.Manifest.permission.CAMERA)
                 }
-                grantedResources.size < resources.size -> {
-                    request.grant(grantedResources.toTypedArray())
-                    android.widget.Toast.makeText(
-                        context, "只拿到了部分权限，网页的这个功能可能用不全",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
+                if (SitePermissionKind.MICROPHONE in kinds) {
+                    add(android.Manifest.permission.RECORD_AUDIO)
                 }
-                else -> request.grant(grantedResources.toTypedArray())
+            }
+            requestSysPermissions(needed.toTypedArray()) { granted ->
+                val grantedKinds = kinds.filter { kind ->
+                    when (kind) {
+                        SitePermissionKind.CAMERA ->
+                            android.Manifest.permission.CAMERA in granted
+                        SitePermissionKind.MICROPHONE ->
+                            android.Manifest.permission.RECORD_AUDIO in granted
+                        // MIDI has no Android runtime permission:
+                        // the per-site decision is the whole gate.
+                        else -> true
+                    }
+                }.toSet()
+                val mediaAsked = kinds.any {
+                    it == SitePermissionKind.CAMERA ||
+                        it == SitePermissionKind.MICROPHONE
+                }
+                val mediaGranted = grantedKinds.any {
+                    it == SitePermissionKind.CAMERA ||
+                        it == SitePermissionKind.MICROPHONE
+                }
+                when {
+                    mediaAsked && !mediaGranted ->
+                        sitePermissionDeniedToast("摄像头或麦克风")
+                    mediaAsked && grantedKinds.size < kinds.size ->
+                        android.widget.Toast.makeText(
+                            context,
+                            "只拿到了部分权限，网页的这个功能可能用不全",
+                            android.widget.Toast.LENGTH_LONG
+                        ).show()
+                }
+                finish(grantedKinds)
+            }
+        }
+    }
+
+    fun handleWebGeolocationRequest(
+        tab: BrowserTab?,
+        fingerprint: Boolean,
+        origin: String,
+        respond: (Boolean) -> Unit
+    ) {
+        requestSitePermission(
+            tab, fingerprint, origin,
+            listOf(SitePermissionKind.GEOLOCATION)
+        ) { siteAllowed ->
+            if (!siteAllowed) {
+                respond(false)
+            } else {
+                withSystemLocation(respond)
+            }
+        }
+    }
+
+    fun handleGeckoContentPermission(
+        tab: BrowserTab?,
+        fingerprint: Boolean,
+        perm: GeckoSession.PermissionDelegate.ContentPermission,
+        respond: (Int) -> Unit
+    ) {
+        val allow =
+            GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+        val deny =
+            GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+        when (perm.permission) {
+            // No user data leaves the device for these: autoplay
+            // is a playback preference, media-key-system is DRM
+            // playback (the WebView protected-media twin), and
+            // persistent storage only asks that the site's own
+            // data not be evicted early — the app's clear-data
+            // still wipes it. All allowed without a prompt.
+            GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE,
+            GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
+            GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS,
+            GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE -> respond(allow)
+            GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION ->
+                requestSitePermission(
+                    tab, fingerprint, perm.uri,
+                    listOf(SitePermissionKind.GEOLOCATION)
+                ) { siteAllowed ->
+                    if (!siteAllowed) {
+                        respond(deny)
+                    } else {
+                        withSystemLocation { ok ->
+                            respond(if (ok) allow else deny)
+                        }
+                    }
+                }
+            GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION ->
+                requestSitePermission(
+                    tab, fingerprint, perm.uri,
+                    listOf(SitePermissionKind.NOTIFICATIONS)
+                ) { siteAllowed ->
+                    when {
+                        !siteAllowed -> respond(deny)
+                        android.os.Build.VERSION.SDK_INT >= 33 ->
+                            requestSysPermissions(
+                                arrayOf(
+                                    android.Manifest.permission
+                                        .POST_NOTIFICATIONS
+                                )
+                            ) { granted ->
+                                respond(
+                                    if (android.Manifest.permission
+                                            .POST_NOTIFICATIONS in granted
+                                    ) {
+                                        allow
+                                    } else {
+                                        deny
+                                    }
+                                )
+                            }
+                        else -> respond(allow)
+                    }
+                }
+            GeckoSession.PermissionDelegate.PERMISSION_STORAGE_ACCESS -> {
+                // The prompt names the site whose data the
+                // requester wants to reach, when the engine
+                // reports one different from the requester itself.
+                val requesterOrigin = sitePermissionOriginOf(perm.uri)
+                val targetOrigin =
+                    sitePermissionOriginOf(perm.thirdPartyOrigin)
+                val note = if (targetOrigin != null &&
+                    targetOrigin != requesterOrigin
+                ) {
+                    "它想访问 ${sitePermissionHostOf(targetOrigin)} 的跨站数据"
+                } else {
+                    null
+                }
+                requestSitePermission(
+                    tab, fingerprint, perm.uri,
+                    listOf(SitePermissionKind.STORAGE_ACCESS), note
+                ) { siteAllowed ->
+                    respond(if (siteAllowed) allow else deny)
+                }
+            }
+            // PERMISSION_XR: this build ships no XR runtime, so
+            // there is nothing to grant into. PERMISSION_TRACKING
+            // and anything unknown keep the long-standing deny.
+            else -> respond(deny)
+        }
+    }
+
+    fun handleGeckoMediaPermission(
+        tab: BrowserTab?,
+        fingerprint: Boolean,
+        uri: String,
+        video: Array<GeckoSession.PermissionDelegate.MediaSource>?,
+        audio: Array<GeckoSession.PermissionDelegate.MediaSource>?,
+        callback: GeckoSession.PermissionDelegate.MediaCallback
+    ) {
+        // Only camera / microphone sources can ever be granted.
+        // Screen / window / browser capture sources are refused:
+        // Android screen capture runs through the system's
+        // MediaProjection consent flow, which this delegate
+        // cannot perform — granting the source would promise a
+        // capture the platform then blocks anyway.
+        val videoSource = video?.firstOrNull {
+            it.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_CAMERA
+        }
+        val audioSource = audio?.firstOrNull {
+            it.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_MICROPHONE ||
+                it.source == GeckoSession.PermissionDelegate.MediaSource.SOURCE_AUDIOCAPTURE
+        }
+        val kinds = buildList {
+            if (videoSource != null) add(SitePermissionKind.CAMERA)
+            if (audioSource != null) add(SitePermissionKind.MICROPHONE)
+        }
+        if (kinds.isEmpty()) {
+            callback.reject()
+            return
+        }
+        requestSitePermission(tab, fingerprint, uri, kinds) { siteAllowed ->
+            if (!siteAllowed) {
+                callback.reject()
+                return@requestSitePermission
+            }
+            val needed = buildList {
+                if (videoSource != null) {
+                    add(android.Manifest.permission.CAMERA)
+                }
+                if (audioSource != null) {
+                    add(android.Manifest.permission.RECORD_AUDIO)
+                }
+            }
+            requestSysPermissions(needed.toTypedArray()) { granted ->
+                val grantedVideo = videoSource?.takeIf {
+                    android.Manifest.permission.CAMERA in granted
+                }
+                val grantedAudio = audioSource?.takeIf {
+                    android.Manifest.permission.RECORD_AUDIO in granted
+                }
+                if (grantedVideo == null && grantedAudio == null) {
+                    callback.reject()
+                    sitePermissionDeniedToast("摄像头或麦克风")
+                } else {
+                    callback.grant(grantedVideo, grantedAudio)
+                }
             }
         }
     }
@@ -3882,49 +4399,6 @@ fun BrowserApp(
                 callback.grant()
             } else {
                 callback.reject()
-            }
-        }
-    }
-    geckoContentPermHandler = { perm ->
-        when (perm.permission) {
-            GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION ->
-                if (androidx.core.content.ContextCompat.checkSelfPermission(
-                        context, android.Manifest.permission.ACCESS_FINE_LOCATION
-                    ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-                ) {
-                    GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
-                } else {
-                    GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
-                }
-            GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE,
-            GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
-            GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS ->
-                GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
-            else -> GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
-        }
-    }
-    geckoMediaPermHandler = { _, video, audio, callback ->
-        val needed = buildList {
-            if (!video.isNullOrEmpty()) add(android.Manifest.permission.CAMERA)
-            if (!audio.isNullOrEmpty()) add(android.Manifest.permission.RECORD_AUDIO)
-        }
-        if (needed.isEmpty()) {
-            callback.reject()
-        } else {
-            requestSysPermissions(needed.toTypedArray()) { granted ->
-                val videoSource = video?.firstOrNull()
-                    ?.takeIf { android.Manifest.permission.CAMERA in granted }
-                val audioSource = audio?.firstOrNull()
-                    ?.takeIf { android.Manifest.permission.RECORD_AUDIO in granted }
-                if (videoSource == null && audioSource == null) {
-                    callback.reject()
-                    android.widget.Toast.makeText(
-                        context, "没有拿到摄像头或麦克风权限，网页的这个功能用不了",
-                        android.widget.Toast.LENGTH_LONG
-                    ).show()
-                } else {
-                    callback.grant(videoSource, audioSource)
-                }
             }
         }
     }
@@ -4469,7 +4943,8 @@ fun BrowserApp(
                             com.tuxunbrowse.android.engine
                                 .FpProxyControl.clear()
                         }
-                    }
+                    },
+                    pageTouchTick = pageTouchTick
                 )
             } else {
             BrowserScreen(
@@ -4763,7 +5238,8 @@ fun BrowserApp(
                         onOpenAllBookmarks = { screen = Screen.BOOKMARKS },
                         onEnterFingerprint = { enterFingerprintMode() }
                     )
-                }
+                },
+                pageTouchTick = pageTouchTick
             )
             }
             }
@@ -5995,6 +6471,79 @@ fun BrowserApp(
             },
             dismissButton = {
                 TextButton(onClick = { answerSsl(true) }) { Text("仍然继续") }
+            }
+        )
+    }
+
+    // Per-site permission prompt (v0.227.0): the browser's own
+    // question, asked before any system permission dialog. "允许"
+    // remembers the choice for this site (the settings page can
+    // undo it); "拒绝" remembers the refusal the same way;
+    // dismissing answers just this once and remembers nothing.
+    // Incognito prompts never offer remembering — their answers
+    // live in the session map only, which the text says plainly.
+    val sitePrompt = sitePermissionPrompt
+    if (sitePrompt != null) {
+        AlertDialog(
+            onDismissRequest = {
+                answerSitePermissionPrompt(
+                    allow = false, rememberChoice = false
+                )
+            },
+            title = { Text("网站想使用你的设备功能") },
+            text = {
+                LazyColumn {
+                    item {
+                        Text(
+                            sitePermissionHostOf(sitePrompt.origin) +
+                                " 想使用：" +
+                                sitePrompt.kinds.joinToString("、") {
+                                    it.label
+                                }
+                        )
+                    }
+                    sitePrompt.note?.let { note ->
+                        item {
+                            Text(
+                                note,
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                        }
+                    }
+                    item {
+                        Text(
+                            if (sitePrompt.remember) {
+                                "允许或拒绝都会记下来，只对这个网站生效，" +
+                                    "以后可以在设置里的「网站权限」改。"
+                            } else {
+                                "这是无痕标签页：你的选择只在这次无痕" +
+                                    "浏览里有效，不会保存下来。"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        answerSitePermissionPrompt(
+                            allow = true, rememberChoice = true
+                        )
+                    }
+                ) { Text("允许") }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        answerSitePermissionPrompt(
+                            allow = false, rememberChoice = true
+                        )
+                    }
+                ) { Text("拒绝") }
             }
         )
     }
@@ -7489,7 +8038,11 @@ private fun BrowserScreen(
     onOpenBookmarks: () -> Unit,
     onOpenHistory: () -> Unit,
     onOpenSettings: () -> Unit,
-    homeContent: @Composable () -> Unit
+    homeContent: @Composable () -> Unit,
+    // Page-touch counter (v0.227.0): bumps when a finger lands
+    // on the web page; the screen watches it to hand address-bar
+    // focus (and the keyboard) back to the page.
+    pageTouchTick: Int = 0
 ) {
     val context = LocalContext.current
     var showTabs by remember { mutableStateOf(false) }
@@ -7613,6 +8166,7 @@ private fun BrowserScreen(
     val addressText = addressValue.text
     var addressFocused by remember { mutableStateOf(false) }
     val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     LaunchedEffect(activeTab?.url, activeTab?.loadError) {
         if (!addressFocused && activeTab != null) {
             addressValue = TextFieldValue(addressDisplayFor(activeTab))
@@ -7664,6 +8218,18 @@ private fun BrowserScreen(
     fun submitAddress() {
         onNavigate(addressValue.text)
         focusManager.clearFocus()
+        keyboardController?.hide()
+    }
+    // A finger landing on the page does the same hand-back
+    // (v0.227.0): tapping or starting to scroll the content while
+    // the address bar still holds focus drops the focus and the
+    // keyboard, instead of leaving the cursor parked in the bar
+    // over the page the user is trying to read.
+    LaunchedEffect(pageTouchTick) {
+        if (pageTouchTick > 0 && addressFocused) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
     }
     // The find bar grabs focus (and the keyboard) as soon as it opens.
     val findFocusRequester = remember { FocusRequester() }
@@ -14260,10 +14826,16 @@ private fun FingerprintShell(
     // A manual reload anywhere in this shell (v0.203.0): the
     // owner resets its network-restore auto-reload shot, the
     // same contract the normal shell's reload paths honour.
-    onManualReload: () -> Unit = {}
+    onManualReload: () -> Unit = {},
+    // Page-touch counter (v0.227.0): bumps when a finger lands
+    // on the web page; the shell watches it to hand address-bar
+    // focus (and the keyboard) back to the page.
+    pageTouchTick: Int = 0
 ) {
     val context = LocalContext.current
     val shellScope = rememberCoroutineScope()
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val profile = resolved.profile
     val zone = resolved.timezone
     val device = resolved.device
@@ -14461,6 +15033,40 @@ private fun FingerprintShell(
             return
         }
         tab.load(resolveInput(text, searchEngine))
+        // Hand focus (and the keyboard) back to the page
+        // (v0.227.0): this shell's submit used to leave both
+        // behind — the results loaded under a still-open
+        // keyboard, the cursor stayed in the bar, and the bar
+        // kept showing the search words instead of falling back
+        // to the host display (the unfocused-text effect above
+        // only runs once focus is actually gone). The normal
+        // shell has done the focus drop since its submit was
+        // written; the explicit hide covers the IME staying up
+        // after focus falls into the WebView.
+        focusManager.clearFocus()
+        keyboardController?.hide()
+    }
+    // A finger landing on the page hands focus back too
+    // (v0.227.0), the normal shell's rule: tapping or starting
+    // to scroll the content drops the address bar's focus and
+    // the keyboard.
+    LaunchedEffect(pageTouchTick) {
+        if (pageTouchTick > 0 && addressFocused) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
+    // Back while the address bar is being edited (v0.227.0):
+    // the first press drops focus and the keyboard, the normal
+    // shell's long-standing layer. This shell had no such layer,
+    // so the first press only dismissed the IME at the system
+    // level and a second was needed before back did anything —
+    // and the focus (and cursor) stayed in the bar throughout.
+    // Declared before the sheets and menus below so those still
+    // win the key while they are up.
+    BackHandler(enabled = addressFocused) {
+        focusManager.clearFocus()
+        keyboardController?.hide()
     }
     Scaffold(
         bottomBar = {
@@ -16756,9 +17362,12 @@ private fun fpSelfCheckProbe(expJson: String): String = """
     // on REAL GeolocationPosition / GeolocationCoordinates
     // objects (interface-grade shape, not a plain literal),
     // and permissions.query must agree with the delivery —
-    // the payload answers 'granted' there, because the
-    // engine's own state (geolocation disabled app-wide)
-    // would otherwise contradict a delivered position.
+    // the payload answers 'granted' there, because in
+    // fingerprint mode the payload itself is the only
+    // geolocation source a page can reach (the engine-level
+    // prompt path is never consulted: the payload replaces
+    // the API before page code runs), so an engine-side
+    // 'prompt'/'denied' would contradict a delivered position.
     if (EXP.geoOff) {
       row('定位形态', 'off', '已在保护选项里关闭');
       geoSettled = true;
@@ -18643,6 +19252,12 @@ private fun SettingsScreen(
     BackHandler(enabled = settingsPage == "home") { onBack() }
     var compatList by remember(refreshTick) { mutableStateOf(store.loadCompatSites().sorted()) }
     var desktopList by remember(refreshTick) { mutableStateOf(store.loadDesktopSites().sorted()) }
+    // Per-site permission decisions (v0.227.0): reloaded from the
+    // store whenever the settings are refreshed from outside
+    // (backup import) and after every revoke on the page itself.
+    var sitePermissionsList by remember(refreshTick) {
+        mutableStateOf(store.loadSitePermissions())
+    }
     var showClearDesktopConfirm by remember { mutableStateOf(false) }
     var showCleared by remember { mutableStateOf(false) }
     var showHistoryClearDialog by remember { mutableStateOf(false) }
@@ -18854,6 +19469,7 @@ private fun SettingsScreen(
                             "engine" -> "内核与搜索引擎"
                             "appearance" -> "外观与字体"
                             "privacy" -> "隐私与数据"
+                            "siteperms" -> "网站权限"
                             "download" -> "下载"
                             "adblock" -> "广告拦截"
                             "translate" -> "翻译"
@@ -18916,6 +19532,7 @@ private fun SettingsScreen(
                         Triple("engine", "内核与搜索引擎", Icons.Filled.Language),
                         Triple("appearance", "外观与字体", Icons.Filled.Palette),
                         Triple("privacy", "隐私与数据", Icons.Filled.Lock),
+                        Triple("siteperms", "网站权限", Icons.Filled.Tune),
                         Triple("download", "下载", Icons.Filled.Download),
                         Triple("adblock", "广告拦截", Icons.Filled.VisibilityOff),
                         Triple("translate", "翻译", Icons.Filled.Language),
@@ -18940,6 +19557,64 @@ private fun SettingsScreen(
                         )
                     }
                 }
+            }
+            if (targetPage == "siteperms") {
+            item { GroupDivider() }
+            item {
+                Text("网站权限", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    "网站要用摄像头、麦克风、位置这些功能时，浏览器会先问你；" +
+                        "你选的允许或拒绝记在这里，删除一条后那个网站下次会重新问。" +
+                        "无痕标签页里的选择不保存，不会出现在这里。",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+            if (sitePermissionsList.isEmpty()) {
+                item {
+                    Text(
+                        "还没有。打开一个要用到摄像头、麦克风或位置的网站，" +
+                            "浏览器问你的时候选了允许或拒绝，那个网站就会记到这里。",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
+            } else {
+                val sortedSitePerms = sitePermissionsList.toSortedMap()
+                for ((origin, kinds) in sortedSitePerms) {
+                    item(key = "siteperm-$origin") {
+                        Text(
+                            sitePermissionHostOf(origin),
+                            style = MaterialTheme.typography.titleSmall,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                    items(
+                        kinds.entries.sortedBy { it.key.id },
+                        key = { entry -> "siteperm-$origin-${entry.key.id}" }
+                    ) { entry ->
+                        ListItem(
+                            headlineContent = { Text(entry.key.label) },
+                            supportingContent = {
+                                Text(if (entry.value) "已允许" else "已拒绝")
+                            },
+                            trailingContent = {
+                                IconButton(onClick = {
+                                    store.removeSitePermission(
+                                        origin, entry.key
+                                    )
+                                    sitePermissionsList =
+                                        store.loadSitePermissions()
+                                }) {
+                                    Icon(
+                                        Icons.Filled.Delete,
+                                        contentDescription = "删除这条决定"
+                                    )
+                                }
+                            }
+                        )
+                        HorizontalDivider()
+                    }
+                }
+            }
             }
             if (targetPage == "engine") {
             item { GroupDivider() }
@@ -19564,7 +20239,10 @@ private fun SettingsScreen(
                         )
                         ListItem(
                             headlineContent = {
-                                Text("文件上传、相机和麦克风、网站登录（基础认证）")
+                                Text("文件上传、相机和麦克风、位置、网站登录（基础认证）")
+                            },
+                            supportingContent = {
+                                Text("网站要用这些功能时先由浏览器按网站问你，答应后才走系统权限")
                             }
                         )
                         ListItem(headlineContent = { Text("页内查找（含计数）") })

@@ -11,6 +11,7 @@ import android.os.Message
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
+import android.webkit.GeolocationPermissions
 import android.webkit.HttpAuthHandler
 import android.webkit.PermissionRequest
 import android.webkit.SslErrorHandler
@@ -851,6 +852,18 @@ class BrowserTab(
     ) -> Unit = { _, callback -> callback.onReceiveValue(null) },
     private val onWebPermissionRequest: (PermissionRequest) -> Unit =
         { request -> request.deny() },
+    // A page asking for its position (WebView side, v0.227.0):
+    // the app runs its per-site permission layer plus the system
+    // location permission and answers with the callback exactly
+    // once. The default refuses.
+    private val onWebGeolocationRequest: (
+        String, (Boolean) -> Unit
+    ) -> Unit = { _, respond -> respond(false) },
+    // The user's finger landed on the page (either engine,
+    // v0.227.0): the shells use it to hand focus (and the
+    // keyboard) back from the address bar to the page. Purely a
+    // notification — the tab layer never consumes the touch.
+    private val onPageTouch: () -> Unit = {},
     private val onGeckoFileChooserRequest: (
         PromptDelegate.FilePrompt,
         (List<Uri>) -> Unit
@@ -861,9 +874,16 @@ class BrowserTab(
     private val onGeckoAndroidPermissions: (
         Array<String>, PermissionDelegate.Callback
     ) -> Unit = { _, callback -> callback.reject() },
+    // Content permissions answer asynchronously since v0.227.0:
+    // the per-site layer may have to ask the user first, so the
+    // handler takes a respond callback (invoked exactly once,
+    // guarded in the delegate below) instead of returning the
+    // value synchronously. The default denies.
     private val onGeckoContentPermission: (
-        PermissionDelegate.ContentPermission
-    ) -> Int = { PermissionDelegate.ContentPermission.VALUE_DENY },
+        PermissionDelegate.ContentPermission, (Int) -> Unit
+    ) -> Unit = { _, respond ->
+        respond(PermissionDelegate.ContentPermission.VALUE_DENY)
+    },
     private val onGeckoMediaPermission: (
         String,
         Array<PermissionDelegate.MediaSource>?,
@@ -2207,6 +2227,17 @@ class BrowserTab(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         )
+        // Page-touch notice (v0.227.0): a finger landing on the
+        // page tells the shell to hand focus (and the keyboard)
+        // back from the address bar. The listener never consumes
+        // (returns false), so page gestures, long-press and the
+        // context menu are untouched.
+        view.setOnTouchListener { _, event ->
+            if (event.action == android.view.MotionEvent.ACTION_DOWN) {
+                onPageTouch()
+            }
+            false
+        }
         // JavaScript stays on: pages need it to work at all.
         view.settings.javaScriptEnabled = true
         view.settings.domStorageEnabled = true
@@ -2228,16 +2259,23 @@ class BrowserTab(
         //   subresources. Recorded trade-off: very old sites that mix
         //   http images into https pages will show broken images —
         //   accepted, the alternative weakens every secure page.
-        // - Geolocation off: the app holds no location permission
-        //   and has no permission prompt for it, so pages must not be
-        //   able to ask the engine for a position at all.
+        // - Geolocation ON (v0.227.0): the app now holds the
+        //   location permissions in its manifest and has a real
+        //   prompt path — onGeolocationPermissionsShowPrompt runs
+        //   the per-site layer and the system permission before
+        //   the engine may hand out a position. Before this
+        //   version the switch was off because neither existed,
+        //   so pages could not ask at all; fingerprint tabs are
+        //   unaffected either way, because their payload answers
+        //   geolocation itself and the engine callback is never
+        //   reached.
         view.settings.allowFileAccess = false
         view.settings.allowContentAccess = false
         view.settings.allowFileAccessFromFileURLs = false
         view.settings.allowUniversalAccessFromFileURLs = false
         view.settings.mixedContentMode =
             android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-        view.settings.setGeolocationEnabled(false)
+        view.settings.setGeolocationEnabled(true)
         // Second hardening pass (v0.113.0 audit): four more switches
         // that used to ride on platform defaults are now pinned to
         // those same defaults explicitly, so an OEM WebView cannot
@@ -2865,19 +2903,54 @@ class BrowserTab(
             }
 
             override fun onPermissionRequest(request: PermissionRequest) {
-                // A page asking for the camera and/or microphone. Only
-                // those two resources are ever handed to the app (which
-                // runs the system runtime-permission flow); anything
+                // A page asking for a device capability. Four
+                // resources are handed to the app, which runs its
+                // per-site layer (and, where one exists, the
+                // system runtime permission): camera and
+                // microphone capture, protected-media playback
+                // (DRM) and MIDI system-exclusive access. Anything
                 // else the page asks for is denied outright.
                 val resources = request.resources ?: emptyArray()
                 val known = setOf(
                     PermissionRequest.RESOURCE_VIDEO_CAPTURE,
-                    PermissionRequest.RESOURCE_AUDIO_CAPTURE
+                    PermissionRequest.RESOURCE_AUDIO_CAPTURE,
+                    PermissionRequest.RESOURCE_PROTECTED_MEDIA_ID,
+                    PermissionRequest.RESOURCE_MIDI_SYSEX
                 )
                 if (resources.isNotEmpty() && resources.all { it in known }) {
                     onWebPermissionRequest(request)
                 } else {
                     request.deny()
+                }
+            }
+
+            override fun onGeolocationPermissionsShowPrompt(
+                origin: String?,
+                callback: GeolocationPermissions.Callback?
+            ) {
+                // A page asking for its position (v0.227.0): the
+                // app runs the per-site layer and the system
+                // location permission, then answers. The engine's
+                // callback must be answered exactly once and is
+                // never retained (retain=false): a later visit
+                // asks again through the same path, where the
+                // remembered per-site decision answers at once.
+                if (callback == null) return
+                val answered = booleanArrayOf(false)
+                val answer: (Boolean) -> Unit = { allow ->
+                    if (!answered[0]) {
+                        answered[0] = true
+                        try {
+                            callback.invoke(origin, allow, false)
+                        } catch (t: Throwable) {
+                            // Engine already gone.
+                        }
+                    }
+                }
+                try {
+                    onWebGeolocationRequest(origin ?: "", answer)
+                } catch (t: Throwable) {
+                    answer(false)
                 }
             }
 
@@ -3838,11 +3911,14 @@ class BrowserTab(
         // setPermissionDelegate exists; onAndroidPermissionsRequest
         // takes (session, String[], Callback with grant()/reject());
         // onContentPermissionRequest returns GeckoResult<Int> with
-        // ContentPermission VALUE_ALLOW=1 / VALUE_DENY=2; media
-        // (camera/microphone) requests arrive through
-        // onMediaPermissionRequest with MediaSource arrays and a
-        // MediaCallback (there is no PermissionRequest class in 132).
-        // The app side runs the actual system-permission flow.
+        // ContentPermission VALUE_ALLOW=1 / VALUE_DENY=2 /
+        // VALUE_PROMPT=3 (the result may stay pending — the
+        // per-site layer answers it asynchronously since
+        // v0.227.0); media (camera/microphone) requests arrive
+        // through onMediaPermissionRequest with MediaSource arrays
+        // and a MediaCallback (there is no PermissionRequest class
+        // in 132). The app side runs the actual flow: its own
+        // per-site prompt first, then the system permission.
         session.permissionDelegate = object : PermissionDelegate {
             override fun onAndroidPermissionsRequest(
                 s: GeckoSession,
@@ -3857,8 +3933,44 @@ class BrowserTab(
             override fun onContentPermissionRequest(
                 s: GeckoSession,
                 perm: PermissionDelegate.ContentPermission
-            ): GeckoResult<Int> =
-                GeckoResult.fromValue(onGeckoContentPermission(perm))
+            ): GeckoResult<Int> {
+                // Async since v0.227.0: the app-side per-site
+                // layer may need to ask the user (and then ask
+                // the system) before anyone can answer, so the
+                // result stays pending until the handler responds.
+                // The answered flag keeps the contract "exactly
+                // one answer" even if a handler path ever fired
+                // twice — a second completion attempt on a
+                // GeckoResult is a no-op in the engine, but the
+                // guard makes the intent explicit and testable.
+                val result = GeckoResult<Int>()
+                var answered = false
+                try {
+                    onGeckoContentPermission(perm) { value ->
+                        if (!answered) {
+                            answered = true
+                            try {
+                                result.complete(value)
+                            } catch (t: Throwable) {
+                                // Engine already gone.
+                            }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    if (!answered) {
+                        answered = true
+                        try {
+                            result.complete(
+                                PermissionDelegate.ContentPermission
+                                    .VALUE_DENY
+                            )
+                        } catch (t2: Throwable) {
+                            // Engine already gone.
+                        }
+                    }
+                }
+                return result
+            }
 
             override fun onMediaPermissionRequest(
                 s: GeckoSession,
@@ -3919,6 +4031,15 @@ class BrowserTab(
             ViewGroup.LayoutParams.MATCH_PARENT,
             ViewGroup.LayoutParams.MATCH_PARENT
         )
+        // Page-touch notice (v0.227.0), the WebView twin in
+        // createWebView: never consumes, only reports the
+        // finger landing so the shell can drop address-bar focus.
+        view.setOnTouchListener { _, event ->
+            if (event.action == android.view.MotionEvent.ACTION_DOWN) {
+                onPageTouch()
+            }
+            false
+        }
         view.setSession(session)
         geckoView = view
         if (!adopted && url.isNotBlank() && url != HOME_URL) session.loadUri(url)

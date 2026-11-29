@@ -1833,6 +1833,57 @@ class Store(private val context: Context) {
         prefs.edit().putString(KEY_DESKTOP_SITES, arr.toString()).apply()
     }
 
+    // Per-site permission decisions (v0.227.0): the origin →
+    // kind → allowed map the browser's own permission layer
+    // remembers (see engine/SitePermissions.kt). Stored as one
+    // JSON object; parsed strictly on every read, so a corrupted
+    // value degrades to "no decisions", never to a grant.
+    // Incognito decisions never reach here — the app keeps those
+    // in memory for the session only.
+    fun loadSitePermissions():
+        Map<String, Map<com.tuxunbrowse.android.engine.SitePermissionKind, Boolean>> =
+        com.tuxunbrowse.android.engine.parseSitePermissions(
+            safeString(KEY_SITE_PERMISSIONS, null)
+        )
+
+    fun rememberedSitePermission(
+        origin: String,
+        kind: com.tuxunbrowse.android.engine.SitePermissionKind
+    ): Boolean? = loadSitePermissions()[origin]?.get(kind)
+
+    fun setSitePermission(
+        origin: String,
+        kind: com.tuxunbrowse.android.engine.SitePermissionKind,
+        allowed: Boolean
+    ) {
+        val current = loadSitePermissions()
+        val kinds = current[origin].orEmpty().toMutableMap()
+        kinds[kind] = allowed
+        saveSitePermissions(current + (origin to kinds))
+    }
+
+    fun removeSitePermission(
+        origin: String,
+        kind: com.tuxunbrowse.android.engine.SitePermissionKind
+    ) {
+        val current = loadSitePermissions()
+        val kinds = current[origin].orEmpty().toMutableMap()
+        if (kinds.remove(kind) == null) return
+        saveSitePermissions(
+            if (kinds.isEmpty()) current - origin
+            else current + (origin to kinds)
+        )
+    }
+
+    private fun saveSitePermissions(
+        map: Map<String, Map<com.tuxunbrowse.android.engine.SitePermissionKind, Boolean>>
+    ) {
+        prefs.edit().putString(
+            KEY_SITE_PERMISSIONS,
+            com.tuxunbrowse.android.engine.sitePermissionsToJson(map)
+        ).apply()
+    }
+
     // folder (v0.72.0): optString yields "" when the key is
     // absent, so archives written before folders existed load
     // as uncategorized — no migration, no data loss.
@@ -2031,6 +2082,7 @@ class Store(private val context: Context) {
             "fp_storage_legacy_owner"
         private const val KEY_COMPAT_SITES = "compat_sites"
         private const val KEY_DESKTOP_SITES = "desktop_sites"
+        private const val KEY_SITE_PERMISSIONS = "site_permissions"
         private const val KEY_BOOKMARKS = "bookmarks"
         private const val KEY_BOOKMARK_FOLDERS = "bookmark_folders"
         private const val KEY_HISTORY = "history"
@@ -2236,7 +2288,18 @@ data class BackupData(
      * On import the backed-up values OVERWRITE the current ones
      * (restore semantics, like the settings slice).
      */
-    val totalBlocked: Long? = null
+    val totalBlocked: Long? = null,
+    /**
+     * Per-site permission decisions (v0.227.0): the origin →
+     * kind → allowed map of engine/SitePermissions.kt. Merges on
+     * import like the site lists, one step finer: a backup entry
+     * fills only an (origin, kind) pair this device has not
+     * decided yet — a decision made here is never flipped by a
+     * restore. Empty when the backup predates v0.227.0.
+     */
+    val sitePermissions:
+        Map<String, Map<com.tuxunbrowse.android.engine.SitePermissionKind, Boolean>> =
+        emptyMap()
 )
 
 /** Serialize a full backup (lists + main settings) to one JSON text. */
@@ -2247,7 +2310,10 @@ fun backupToJson(
     compatSites: List<String> = emptyList(),
     desktopSites: List<String> = emptyList(),
     bookmarkFolders: List<String> = emptyList(),
-    totalBlocked: Long? = null
+    totalBlocked: Long? = null,
+    sitePermissions:
+        Map<String, Map<com.tuxunbrowse.android.engine.SitePermissionKind, Boolean>> =
+        emptyMap()
 ): String {
     val bookmarkArr = JSONArray()
     bookmarks.forEach { bookmarkArr.put(bookmarkJsonObject(it)) }
@@ -2311,6 +2377,18 @@ fun backupToJson(
     // ignore the unknown key, and the format version stays 1.
     totalBlocked?.let { total ->
         root.put("blockedStats", JSONObject().put("total", total))
+    }
+    // Site permission decisions (v0.227.0): same additive shape —
+    // written only when there are decisions to carry, as the map's
+    // own JSON object; older versions ignore the unknown key.
+    if (sitePermissions.isNotEmpty()) {
+        root.put(
+            "sitePermissions",
+            JSONObject(
+                com.tuxunbrowse.android.engine
+                    .sitePermissionsToJson(sitePermissions)
+            )
+        )
     }
     return root.toString(2)
 }
@@ -2525,10 +2603,19 @@ fun parseBackup(raw: String): BackupData? {
     // as absent and leave the counter alone.
     val parsedTotalBlocked: Long? =
         (statsObj?.opt("total") as? Number)?.toLong()?.coerceAtLeast(0L)
+    // Site permission decisions (v0.227.0): absent in older
+    // backups — empty map, the import then changes nothing. The
+    // strict parser drops anything malformed, so a crafted file
+    // cannot smuggle a grant past it.
+    val parsedSitePermissions =
+        com.tuxunbrowse.android.engine.parseSitePermissions(
+            obj.optJSONObject("sitePermissions")?.toString()
+        )
     return BackupData(
         mergedBookmarks, history, settings, compatSites,
         desktopSites, bookmarkFolders,
-        totalBlocked = parsedTotalBlocked
+        totalBlocked = parsedTotalBlocked,
+        sitePermissions = parsedSitePermissions
     )
 }
 
