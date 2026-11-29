@@ -1412,12 +1412,38 @@ fun BrowserApp(
     // Web pages asking for device capabilities (camera,
     // microphone, location, notifications, …) are handled by the
     // per-site permission layer further below
-    // (handleWebPermissionRequest / handleWebGeolocationRequest /
-    // handleGeckoContentPermission / handleGeckoMediaPermission,
-    // all funnelled through requestSitePermission). The Gecko
-    // Android-permission callback stays a plain holder: it carries
-    // no site context, it only runs the system request. Its
-    // default rejects so a page is never left waiting.
+    // (webPermissionHandler / webGeolocationHandler /
+    // geckoContentPermissionHandler / geckoMediaPermissionHandler,
+    // all funnelled through requestSitePermission). They are
+    // holders with refusing defaults, assigned where the system-
+    // permission plumbing lives — the same shape the handlers
+    // here have always used, because a local function cannot be
+    // referenced before its declaration and these need helpers
+    // from both ends of this body. The Gecko Android-permission
+    // callback is a plainer holder still: it carries no site
+    // context, it only runs the system request. All defaults
+    // refuse so a page is never left waiting.
+    var webPermissionHandler: (
+        BrowserTab?, Boolean, android.webkit.PermissionRequest
+    ) -> Unit = { _, _, request -> request.deny() }
+    var webGeolocationHandler: (
+        BrowserTab?, Boolean, String, (Boolean) -> Unit
+    ) -> Unit = { _, _, _, respond -> respond(false) }
+    var geckoContentPermissionHandler: (
+        BrowserTab?, Boolean,
+        GeckoSession.PermissionDelegate.ContentPermission,
+        (Int) -> Unit
+    ) -> Unit = { _, _, _, respond ->
+        respond(
+            GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+        )
+    }
+    var geckoMediaPermissionHandler: (
+        BrowserTab?, Boolean, String,
+        Array<GeckoSession.PermissionDelegate.MediaSource>?,
+        Array<GeckoSession.PermissionDelegate.MediaSource>?,
+        GeckoSession.PermissionDelegate.MediaCallback
+    ) -> Unit = { _, _, _, _, _, callback -> callback.reject() }
     var geckoAndroidPermHandler: (
         Array<String>, GeckoSession.PermissionDelegate.Callback
     ) -> Unit = { _, callback -> callback.reject() }
@@ -1748,10 +1774,10 @@ fun BrowserApp(
                 fileChooserHandler(params, callback)
             },
             onWebPermissionRequest = { request ->
-                handleWebPermissionRequest(created, fingerprint, request)
+                webPermissionHandler(created, fingerprint, request)
             },
             onWebGeolocationRequest = { origin, respond ->
-                handleWebGeolocationRequest(
+                webGeolocationHandler(
                     created, fingerprint, origin, respond
                 )
             },
@@ -1770,12 +1796,12 @@ fun BrowserApp(
                 geckoAndroidPermHandler(perms, callback)
             },
             onGeckoContentPermission = { perm, respond ->
-                handleGeckoContentPermission(
+                geckoContentPermissionHandler(
                     created, fingerprint, perm, respond
                 )
             },
             onGeckoMediaPermission = { uri, video, audio, callback ->
-                handleGeckoMediaPermission(
+                geckoMediaPermissionHandler(
                     created, fingerprint, uri, video, audio, callback
                 )
             },
@@ -3734,21 +3760,6 @@ fun BrowserApp(
     val sysPermQueue = remember {
         mutableStateListOf<Pair<List<String>, (Set<String>) -> Unit>>()
     }
-    val sysPermLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        val answer = pendingSysPermAnswer
-        val requested = pendingSysPerms
-        pendingSysPermAnswer = null
-        pendingSysPerms = emptyList()
-        val granted = requested.filter {
-            androidx.core.content.ContextCompat.checkSelfPermission(
-                context, it
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        }.toSet()
-        answer?.invoke(granted)
-        drainSysPermQueue()
-    }
     fun launchSysPermRequest(
         full: List<String>,
         missing: List<String>,
@@ -3779,6 +3790,21 @@ fun BrowserApp(
                 launchSysPermRequest(full, missing, answer)
             }
         }
+    }
+    val sysPermLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        val answer = pendingSysPermAnswer
+        val requested = pendingSysPerms
+        pendingSysPermAnswer = null
+        pendingSysPerms = emptyList()
+        val granted = requested.filter {
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                context, it
+            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        }.toSet()
+        answer?.invoke(granted)
+        drainSysPermQueue()
     }
     fun requestSysPermissions(
         perms: Array<String>,
@@ -4131,11 +4157,7 @@ fun BrowserApp(
         }
     }
 
-    fun handleWebPermissionRequest(
-        tab: BrowserTab?,
-        fingerprint: Boolean,
-        request: android.webkit.PermissionRequest
-    ) {
+    webPermissionHandler = { tab, fingerprint, request ->
         val resources = request.resources?.toList() ?: emptyList()
         // Protected media (DRM playback identifiers) exposes no
         // sensor and no user data; it is granted without a
@@ -4176,8 +4198,7 @@ fun BrowserApp(
         }
         if (kinds.isEmpty()) {
             finish(emptySet())
-            return
-        }
+        } else {
         requestSitePermission(
             tab, fingerprint, request.origin?.toString(), kinds
         ) { siteAllowed ->
@@ -4226,14 +4247,10 @@ fun BrowserApp(
                 finish(grantedKinds)
             }
         }
+        }
     }
 
-    fun handleWebGeolocationRequest(
-        tab: BrowserTab?,
-        fingerprint: Boolean,
-        origin: String,
-        respond: (Boolean) -> Unit
-    ) {
+    webGeolocationHandler = { tab, fingerprint, origin, respond ->
         requestSitePermission(
             tab, fingerprint, origin,
             listOf(SitePermissionKind.GEOLOCATION)
@@ -4246,12 +4263,7 @@ fun BrowserApp(
         }
     }
 
-    fun handleGeckoContentPermission(
-        tab: BrowserTab?,
-        fingerprint: Boolean,
-        perm: GeckoSession.PermissionDelegate.ContentPermission,
-        respond: (Int) -> Unit
-    ) {
+    geckoContentPermissionHandler = { tab, fingerprint, perm, respond ->
         val allow =
             GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
         val deny =
@@ -4335,14 +4347,7 @@ fun BrowserApp(
         }
     }
 
-    fun handleGeckoMediaPermission(
-        tab: BrowserTab?,
-        fingerprint: Boolean,
-        uri: String,
-        video: Array<GeckoSession.PermissionDelegate.MediaSource>?,
-        audio: Array<GeckoSession.PermissionDelegate.MediaSource>?,
-        callback: GeckoSession.PermissionDelegate.MediaCallback
-    ) {
+    geckoMediaPermissionHandler = { tab, fingerprint, uri, video, audio, callback ->
         // Only camera / microphone sources can ever be granted.
         // Screen / window / browser capture sources are refused:
         // Android screen capture runs through the system's
@@ -4362,8 +4367,7 @@ fun BrowserApp(
         }
         if (kinds.isEmpty()) {
             callback.reject()
-            return
-        }
+        } else {
         requestSitePermission(tab, fingerprint, uri, kinds) { siteAllowed ->
             if (!siteAllowed) {
                 callback.reject()
@@ -4391,6 +4395,7 @@ fun BrowserApp(
                     callback.grant(grantedVideo, grantedAudio)
                 }
             }
+        }
         }
     }
     geckoAndroidPermHandler = { perms, callback ->
