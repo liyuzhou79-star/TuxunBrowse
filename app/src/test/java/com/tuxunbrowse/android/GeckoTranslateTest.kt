@@ -271,6 +271,25 @@ class GeckoTranslateTest {
     }
 
     @Test
+    fun workingRowOnlyPromisesADownloadWhileOneIsMissing() {
+        val app = browserAppSource()
+        val body = segment(
+            app, "private fun TranslateSheet(", "private fun HomeContent("
+        )
+        // The WORKING row used to say unconditionally that a
+        // language model would be downloaded first — false for
+        // every repeat translation whose pair is already on
+        // board. The download clause now hangs on the very
+        // same condition as the up-front size-quote row
+        // (pairSize present and positive), and the old
+        // unconditional sentence must not come back
+        // (v0.256.0 copy audit).
+        assertTrue(body.contains("还要先下载语言包，会慢一些"))
+        assertTrue(body.contains("size != null"))
+        assertFalse(body.contains("第一次翻译要先下载语言包"))
+    }
+
+    @Test
     fun bridgeUsesTheRuntimeTranslationStatics() {
         val src = sourceOf(
             "src/main/java/com/tuxunbrowse/android/engine/GeckoTranslate.kt"

@@ -7110,7 +7110,27 @@ private fun TranslateSheet(
                                                         Modifier.fillMaxWidth()
                                                 )
                                                 Text(
-                                                    "正在翻译…第一次翻译要先下载语言包，会慢一些",
+                                                    // The download
+                                                    // clause is only
+                                                    // true while a
+                                                    // model is actually
+                                                    // missing (the same
+                                                    // pairSize condition
+                                                    // as the quote row
+                                                    // above): with both
+                                                    // models on board
+                                                    // the working row
+                                                    // must not claim a
+                                                    // download is
+                                                    // coming (v0.256.0
+                                                    // copy audit).
+                                                    if (size != null &&
+                                                        size > 0
+                                                    ) {
+                                                        "正在翻译…还要先下载语言包，会慢一些"
+                                                    } else {
+                                                        "正在翻译…"
+                                                    },
                                                     style = MaterialTheme
                                                         .typography.bodyMedium
                                                 )
