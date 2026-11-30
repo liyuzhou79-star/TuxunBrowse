@@ -6,7 +6,7 @@
 
 打开就是网页：没有信息流，没有推送，没有广告。普通浏览有火狐和系统 WebView 两个内核；想让网站看到另一台「手机」时，进指纹模式，地区、机型、语言、时区、定位、显卡参数整套换掉，还能按组合分开存登录、绑代理。
 
-![Android v0.219.0](https://img.shields.io/badge/Android-v0.219.0-3DDC84) ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84) ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF) ![GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
+![Android v0.244.0](https://img.shields.io/badge/Android-v0.244.0-3DDC84) ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84) ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF) ![GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
 ![Downloads](https://img.shields.io/github/downloads/liyuzhou79-star/TuxunBrowse/total) ![Build status](https://img.shields.io/github/actions/workflow/status/liyuzhou79-star/TuxunBrowse/build-debug.yaml?branch=main&label=build) ![Last commit](https://img.shields.io/github/last-commit/liyuzhou79-star/TuxunBrowse)
 
 [下载最新版](https://github.com/liyuzhou79-star/TuxunBrowse/releases/latest) · 这是什么 · 快速上手 · 功能总览 · 指纹模式 · 已知限制 · 参与贡献
@@ -34,7 +34,7 @@ TuxunBrowse 是一个完全开源（GPL-3.0）的 Android 浏览器，和大多�
 
 ## 下载
 
-到 [Releases](https://github.com/liyuzhou79-star/TuxunBrowse/releases) 打开最新发布页下载。当前最新版：[v0.219.0](https://github.com/liyuzhou79-star/TuxunBrowse/releases/tag/v0.219.0)（预发布）。
+到 [Releases](https://github.com/liyuzhou79-star/TuxunBrowse/releases) 打开最新发布页下载。当前最新版：[v0.244.0](https://github.com/liyuzhou79-star/TuxunBrowse/releases/tag/v0.244.0)（测试包）。
 
 | 文件 | 包名 | 适合 |
 | --- | --- | --- |
@@ -43,7 +43,7 @@ TuxunBrowse 是一个完全开源（GPL-3.0）的 Android 浏览器，和大多�
 说明三点，免得用着糊涂：
 
 - 现在发布的是**测试包**，用一把固定的测试签名签署，版本之间可以直接覆盖安装；正式签名方案还没定下来，定下来会在这里写明。
-- 安装包约 187 MB，其中绝大部分是火狐内核（GeckoView）本身；体积路线（例如内核按需下载）还没有定。
+- 安装包约 190 MB，其中绝大部分是火狐内核（GeckoView）本身；体积路线（例如内核按需下载）还没有定。
 - App 内有手动检查更新（设置里点一下才联网，不自动检查、不后台轮询），有新版会写明版本号并给出下载页入口。
 
 ## 功能总览
@@ -78,7 +78,7 @@ TuxunBrowse 是一个完全开源（GPL-3.0）的 Android 浏览器，和大多�
 
 ### 广告拦截
 
-- 系统 WebView 按内置名单拦截：标准档是 HaGeZi Multi PRO、OISD Big、anti-AD 三份公开名单加一份人工复核的补充表（约 38.7 万个域名），严格档再加 EasyList 与 EasyPrivacy 两份名单；正常网站的域名不在名单里。还可以隐藏页面上的广告位
+- 系统 WebView 按内置名单拦截：标准档是 HaGeZi Multi PRO、OISD Big、anti-AD 三份公开名单加一份人工复核的补充表（约 38.7 万个域名），严格档再加 EasyList 与 EasyPrivacy 两份名单；正常网站的域名不在名单里。还可以隐藏页面上的广告位。
 - 火狐内核用自带的反跟踪拦截，本页拦了几个同样能在网站信息页看到数字（两个内核计数口径不同：一个按名单命中、一个按内核反跟踪事件）
 - 内置净化脚本（仅系统 WebView 标签）：在网页打开前运行，清理广告、拦截恶意跳转和跟踪指纹；火狐标签用内核自带的反跟踪。设置里只有一个总开关，默认开，无痕标签不注入
 - 设置里能看双内核的累计拦截数，清零会先让你确认（无痕浏览不往累计里加）
@@ -122,7 +122,7 @@ TuxunBrowse 是一个完全开源（GPL-3.0）的 Android 浏览器，和大多�
 - **逐组合隔离**：每个「地区 × 机型」组合的 Cookie 和网站数据单独存放，不同组合互不相通、与普通模式也分开；切回原来的组合，登录还在（不支持多档案存储的老 WebView 上会回落成共用，模式首页会如实标注）
 - **逐组合代理**：每个组合可以绑自己的代理（HTTP / HTTPS / SOCKS5），进模式时生效、退出时断开、切换组合自动换用（这期间普通 WebView 标签也会走它，火狐标签不受影响，代理卡上写明）
 - **出口 IP 自查**：模式首页手动点一下，查当前网络的出口 IP 在哪个国家、哪个时区，和档案当场对账
-- **指纹自查**：模式首页内置自查页，二十多项探针在本地跑，逐项给出通过 / 异常 / 无法检测，不往外发数据
+- **指纹自查**：模式首页内置自查页，四十多项探针在本地跑，逐项给出通过 / 异常 / 无法检测，不往外发数据
 - **十四项保护开关**：画布噪声、显卡伪装、音频噪声、字体清单、WebRTC 中转形态、传感器、电池、Chrome 对象，以及时区与时间、语言与区域格式、定位、屏幕与方向、设备标识、网络信息，逐项可关，关掉哪项哪项就用回真机
 - **随机新设备**：当前档案卡里直接显示这台「设备」的指纹标识（默认只露前 6 位，点眼睛按钮展开全文）；点旁边的重置按钮、过两道确认后，会随机生成三个新设备指纹供选一个，选中的存进「我的档案」并立即切换——新设备用自己独立的存储，旧档案保留着，随时能切回来
 - 模式有专属界面：顶栏配色、档案信息常显条；标签不记历史；关掉应用再打开，指纹标签组还在（不会自动进入模式，要自己点进来）
@@ -141,7 +141,7 @@ TuxunBrowse 是一个完全开源（GPL-3.0）的 Android 浏览器，和大多�
 - **窗口尺寸是真机的**：页面能看到的窗口宽高由真机窗口决定，改了会和布局打架，只记档不动
 - **请求头会带出包名**：系统 WebView 独有的 X-Requested-With 头会把应用包名告诉网站，没有关闭通路，危险度中低，模式首页有如实说明
 - **IP 归属地由你的网络决定**：档案只管浏览器这一侧，出口 IP 在哪个国家取决于你用的网络，模式首页的 IP 自查就是帮你对这一项账的
-- **体积大**：安装包约 187 MB，绝大部分是火狐内核本身
+- **体积大**：安装包约 190 MB，绝大部分是火狐内核本身
 
 与同类指纹浏览器（Octo、GoLogin 及开源方案）的逐项对标见 [docs/FINGERPRINT_BENCHMARK.md](docs/FINGERPRINT_BENCHMARK.md)，缺什么、为什么缺都写在那里。
 
