@@ -137,9 +137,12 @@ class FpLieDetectionTest {
         val p = payload()
         // The onicecandidate own accessor drops its
         // enumerable flag; Object.keys(pc) stays empty.
+        // (Expected shape is the stripped one: payload()
+        // ships without indentation since v0.234.0 — see
+        // PayloadStripTest — so this uses trimmed lines.)
         assertTrue(p.contains(
             "Object.defineProperty(pc, 'onicecandidate', {\n" +
-                "            configurable: true, enumerable: false,"
+                "configurable: true, enumerable: false,"
         ))
         assertTrue(p.contains(
             "Object.defineProperty(pc, 'addEventListener', {"
