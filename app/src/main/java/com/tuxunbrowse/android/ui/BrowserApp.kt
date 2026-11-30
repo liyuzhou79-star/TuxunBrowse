@@ -5881,23 +5881,84 @@ fun BrowserApp(
                                         .fillMaxWidth()
                                         .clickable {
                                             pageContextMenu = null
-                                            // Same incognito honesty as
-                                            // the download dispatch: this
-                                            // calls the system downloader
-                                            // directly.
-                                            if (ctxMenu.incognito) {
-                                                android.widget.Toast.makeText(
-                                                    context,
-                                                    "无痕提醒：下载记录会留在系统下载管理里，关掉无痕标签也不删",
-                                                    android.widget.Toast
-                                                        .LENGTH_LONG
-                                                ).show()
+                                            // Same dispatch as every
+                                            // other download (v0.241.0
+                                            // page-tools audit): this
+                                            // used to call the system
+                                            // downloader directly,
+                                            // sourced from the NORMAL
+                                            // group's active tab. That
+                                            // bypassed the download-
+                                            // mode setting (whose own
+                                            // copy says it governs
+                                            // web-page downloads), and
+                                            // for an image long-pressed
+                                            // in a fingerprint tab it
+                                            // sent the normal tab's
+                                            // URL as the Referer, took
+                                            // the cookie from the
+                                            // default jar — the cross-
+                                            // persona borrow that
+                                            // FpStorage.downloadCookie
+                                            // exists to prevent — and
+                                            // left no origin record for
+                                            // a later retry. The
+                                            // source tab is now
+                                            // resolved from the menu's
+                                            // own tabId across both
+                                            // groups, and the incognito
+                                            // reminder rides
+                                            // downloadWithMode's own
+                                            // wrap, exactly like the
+                                            // download listener's path.
+                                            val sourceTab =
+                                                (tabs + fpTabs)
+                                                    .firstOrNull {
+                                                        it.id ==
+                                                            ctxMenu.tabId
+                                                    }
+                                            val fromFingerprint =
+                                                sourceTab != null &&
+                                                    fpTabs.any {
+                                                        it.id ==
+                                                            sourceTab.id
+                                                    }
+                                            var enqueuedId: Long? = null
+                                            downloadWithMode(
+                                                image, null,
+                                                fromIncognito =
+                                                    ctxMenu.incognito
+                                            ) {
+                                                enqueuedId =
+                                                    startSystemDownload(
+                                                        context, image,
+                                                        pageUserAgent(
+                                                            sourceTab
+                                                        ),
+                                                        null, null,
+                                                        referer =
+                                                            sourceTab?.url,
+                                                        cookieHeader =
+                                                            if (
+                                                                fromFingerprint
+                                                            ) {
+                                                                com.tuxunbrowse
+                                                                    .android
+                                                                    .engine
+                                                                    .FpStorage
+                                                                    .downloadCookie(
+                                                                        image,
+                                                                        store
+                                                                            .fingerprintStorageName()
+                                                                    )
+                                                            } else {
+                                                                null
+                                                            }
+                                                    )
                                             }
-                                            startSystemDownload(
-                                                context, image,
-                                                pageUserAgent(activeTab()),
-                                                null, null,
-                                                referer = activeTab()?.url
+                                            recordDownloadOriginIfFingerprint(
+                                                fromFingerprint,
+                                                enqueuedId
                                             )
                                         }
                                 )
