@@ -57,7 +57,7 @@ class FieldRoundTripTest {
             pinned = true,
             folder = "稍后读"
         )
-        val parsed = bookmarksFromJson(bookmarksToJson(listOf(original)))
+        val (parsed, _) = bookmarksFromJson(bookmarksToJson(listOf(original)))
         assertEquals(listOf(original), parsed)
     }
 

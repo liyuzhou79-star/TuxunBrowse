@@ -550,7 +550,7 @@ class BookmarkFolderJsonCompatTest {
               {"title":"乙站","url":"https://b.example","pinned":false}
             ]}
         """.trimIndent()
-        val parsed = bookmarksFromJson(raw)
+        val (parsed, _) = bookmarksFromJson(raw)
         assertEquals(2, parsed.size)
         assertEquals("", parsed[0].folder)
         assertEquals("", parsed[1].folder)
@@ -560,7 +560,7 @@ class BookmarkFolderJsonCompatTest {
 
     @Test
     fun bareArrayExportWithoutFolderAlsoParses() {
-        val parsed = bookmarksFromJson(
+        val (parsed, _) = bookmarksFromJson(
             """[{"title":"甲","url":"https://a.example"}]"""
         )
         assertEquals(1, parsed.size)
@@ -573,7 +573,7 @@ class BookmarkFolderJsonCompatTest {
             Bookmark("甲站", "https://a.example", pinned = true, folder = "工作"),
             Bookmark("乙站", "https://b.example")
         )
-        val back = bookmarksFromJson(bookmarksToJson(list))
+        val (back, _) = bookmarksFromJson(bookmarksToJson(list))
         assertEquals(list, back)
     }
 

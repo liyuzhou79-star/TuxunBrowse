@@ -45,9 +45,9 @@ class MalformedImportTest {
     @Test
     fun deeplyNestedBookmarkFileFailsCleanly() {
         val deep = "[".repeat(500) + "]".repeat(500)
-        assertTrue(bookmarksFromJson(deep).isEmpty())
+        assertTrue(bookmarksFromJson(deep).first.isEmpty())
         // A sane file still parses afterwards (guard is pure).
-        val ok = bookmarksFromJson(
+        val (ok, _) = bookmarksFromJson(
             """[{"title":"a","url":"https://a.example/"}]"""
         )
         assertEquals(1, ok.size)

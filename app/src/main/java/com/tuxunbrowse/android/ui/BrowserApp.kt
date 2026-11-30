@@ -3197,7 +3197,14 @@ fun BrowserApp(
                             bad = badCount
                             list
                         } else {
-                            bookmarksFromJson(raw)
+                            // Same count contract as the HTML
+                            // path (v0.271.0): rows the JSON
+                            // parser dropped are reported, not
+                            // silently swallowed.
+                            val (list, badCount) =
+                                bookmarksFromJson(raw)
+                            bad = badCount
+                            list
                         }
                         // De-duplicates within the file and
                         // against the existing list in one

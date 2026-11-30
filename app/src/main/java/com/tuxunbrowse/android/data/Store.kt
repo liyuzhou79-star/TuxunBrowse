@@ -2781,13 +2781,22 @@ fun bookmarksToHtml(list: List<Bookmark>): String {
     return sb.toString()
 }
 
-/** Parse an exported bookmarks file (our object format or a bare array). */
-fun bookmarksFromJson(raw: String): List<Bookmark> {
+/**
+ * Parse an exported bookmarks file (our object format or a bare
+ * array). Returns the bookmarks plus how many rows were dropped:
+ * rows past the entry cap, rows that are not objects, and rows
+ * whose address is blank or not http/https. (v0.271.0 interop
+ * audit: the drops used to be silent — the import report counted
+ * only duplicates for JSON files, while the HTML path counted
+ * its bad rows, so a JSON import under-reported what it had
+ * refused. The count now matches the HTML path's contract.)
+ */
+fun bookmarksFromJson(raw: String): Pair<List<Bookmark>, Int> {
     val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return emptyList()
+    if (trimmed.isEmpty()) return emptyList() to 0
     // Depth guard first (v0.207.0): the platform JSON parser
     // is recursive and unbounded — see MAX_JSON_NESTING_DEPTH.
-    if (jsonNestingTooDeep(trimmed)) return emptyList()
+    if (jsonNestingTooDeep(trimmed)) return emptyList() to 0
     val arr = try {
         if (trimmed.startsWith("[")) {
             JSONArray(trimmed)
@@ -2795,11 +2804,17 @@ fun bookmarksFromJson(raw: String): List<Bookmark> {
             JSONObject(trimmed).optJSONArray("items") ?: JSONArray()
         }
     } catch (e: Exception) {
-        return emptyList()
+        return emptyList() to 0
     }
+    var dropped = maxOf(0, arr.length() - MAX_IMPORT_ENTRIES)
     val count = minOf(arr.length(), MAX_IMPORT_ENTRIES)
-    return (0 until count).mapNotNull {
-        val o = arr.optJSONObject(it) ?: return@mapNotNull null
+    val out = ArrayList<Bookmark>()
+    for (i in 0 until count) {
+        val o = arr.optJSONObject(i)
+        if (o == null) {
+            dropped++
+            continue
+        }
         val url = o.optString("url")
         // Inbound data (v0.31.0): only web URLs may be imported as
         // bookmarks — anything else (file:, javascript:, ...) is
@@ -2807,16 +2822,19 @@ fun bookmarksFromJson(raw: String): List<Bookmark> {
         if (url.isBlank() ||
             !(url.startsWith("http://") || url.startsWith("https://"))
         ) {
-            null
-        } else {
-            // folder (v0.72.0): absent in exports written before
-            // folders existed — "" = uncategorized, as everywhere.
+            dropped++
+            continue
+        }
+        // folder (v0.72.0): absent in exports written before
+        // folders existed — "" = uncategorized, as everywhere.
+        out.add(
             Bookmark(
                 o.optString("title").ifBlank { url }, url,
                 o.optBoolean("pinned"), o.optString("folder").trim()
             )
-        }
+        )
     }
+    return out to dropped
 }
 
 /** Decode the handful of HTML entities bookmark titles commonly carry. */
@@ -2853,8 +2871,19 @@ private val HTML_TOKEN_REGEX = Regex(
     // below, so legitimate files are unaffected; a token that
     // exceeds a cap simply does not match and its entry is not
     // imported.
+    // The stretch AFTER the href is quote-aware instead of a
+    // flat cap (v0.271.0 interop audit): real Chrome/Firefox
+    // exports put ADD_DATE and an ICON data URI there, and a
+    // 16x16 favicon's base64 alone routinely runs past a
+    // thousand characters — the old flat 512 cap made those
+    // entries fail to match at all, so they were neither
+    // imported nor counted as skipped. The two alternatives
+    // start on disjoint characters (a quote vs anything else),
+    // so the scan stays linear, and a quoted value is still
+    // capped (65536 chars is far beyond any exported favicon).
     "<(/?)DL\\b[^>]{0,512}>|<H3\\b[^>]{0,512}>(.{0,4096}?)</H3>|" +
-        "<A\\s[^>]{0,512}?HREF\\s*=\\s*\"([^\"]{0,4096})\"[^>]{0,512}>(.{0,4096}?)</A>",
+        "<A\\s[^>]{0,512}?HREF\\s*=\\s*\"([^\"]{0,4096})\"" +
+        "(?:[^>\"]|\"[^\"]{0,65536}\")*>(.{0,4096}?)</A>",
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
 )
 
