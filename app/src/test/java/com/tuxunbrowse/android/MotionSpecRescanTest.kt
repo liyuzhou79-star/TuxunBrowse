@@ -102,7 +102,7 @@ class MotionSpecRescanTest {
 
     /** The old hand-picked pair is gone from code and prose. */
     @Test
-    fun no traceOfTheOldPair() {
+    fun noTraceOfTheOldPair() {
         val app = browserAppSource()
         assertEquals(0, countOccurrences(app, "tween(220"))
         assertEquals(0, countOccurrences(app, "tween(180"))
