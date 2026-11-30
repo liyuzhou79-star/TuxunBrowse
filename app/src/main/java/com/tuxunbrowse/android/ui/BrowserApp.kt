@@ -378,6 +378,11 @@ private const val MAX_RECENT_CLOSED = 10
 /** A JavaScript dialog (alert/confirm/prompt) waiting for the user. */
 private data class JsPromptState(
     val kind: GeckoJsPromptKind,
+    // The engine's own title for the prompt — for a page's
+    // alert/confirm/prompt this is how Gecko attributes the
+    // asking page; blank when the engine supplies none (the
+    // app's own before-unload / repost wordings, for example).
+    val title: String,
     val message: String,
     val defaultValue: String,
     val respond: (Boolean, String?) -> Unit
@@ -1432,8 +1437,8 @@ fun BrowserApp(
     // Gecko JavaScript dialogs (alert/confirm/prompt) land here; wired
     // up below. The default cancels so a page is never left waiting.
     var geckoJsPromptHandler: (
-        GeckoJsPromptKind, String, String, (Boolean, String?) -> Unit
-    ) -> Unit = { _, _, _, respond -> respond(false, null) }
+        GeckoJsPromptKind, String, String, String, (Boolean, String?) -> Unit
+    ) -> Unit = { _, _, _, _, respond -> respond(false, null) }
 
     // HTTP Basic-auth challenges from both engines land here; wired
     // up below next to the JS prompt handler. The default cancels so
@@ -1824,8 +1829,10 @@ fun BrowserApp(
             onGeckoFileChooserRequest = { prompt, respond ->
                 geckoFileChooserHandler(prompt, respond)
             },
-            onGeckoJsPrompt = { kind, message, defaultValue, respond ->
-                geckoJsPromptHandler(kind, message, defaultValue, respond)
+            onGeckoJsPrompt = { kind, title, message, defaultValue, respond ->
+                geckoJsPromptHandler(
+                    kind, title, message, defaultValue, respond
+                )
             },
             onHttpAuth = { info, respond -> httpAuthHandler(info, respond) },
             onSslError = { failedUrl, description, respond ->
@@ -3812,14 +3819,16 @@ fun BrowserApp(
     // Gecko JavaScript dialogs: one at a time. A second prompt arriving
     // while a dialog is up is cancelled at once rather than queued, so
     // no page waits forever and no answer callback leaks.
-    geckoJsPromptHandler = { kind, message, defaultValue, respond ->
+    geckoJsPromptHandler = { kind, title, message, defaultValue, respond ->
         if (jsPromptRequest != null || authPromptRequest != null ||
             sslPromptRequest != null || geckoClipboardPermission != null ||
             pageContextMenu != null || geckoSelectionMenu != null
         ) {
             respond(false, null)
         } else {
-            jsPromptRequest = JsPromptState(kind, message, defaultValue, respond)
+            jsPromptRequest = JsPromptState(
+                kind, title, message, defaultValue, respond
+            )
         }
     }
 
@@ -6514,7 +6523,13 @@ fun BrowserApp(
             onDismissRequest = {
                 answerJsPrompt(jsPrompt.kind == GeckoJsPromptKind.ALERT, null)
             },
-            title = { Text("网页提示") },
+            // The engine's title names the page that is asking
+            // (v0.265.0 — it used to be dropped, leaving only
+            // this generic heading over a fully page-controlled
+            // message, unlike the WebView platform dialog, which
+            // attributes the page itself). Blank engine titles
+            // keep the generic heading.
+            title = { Text(jsPrompt.title.ifBlank { "网页提示" }) },
             text = {
                 LazyColumn {
                     item { Text(jsPrompt.message) }

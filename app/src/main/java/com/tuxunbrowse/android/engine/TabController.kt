@@ -944,8 +944,8 @@ class BrowserTab(
         (List<Uri>) -> Unit
     ) -> Unit = { _, respond -> respond(emptyList()) },
     private val onGeckoJsPrompt: (
-        GeckoJsPromptKind, String, String, (Boolean, String?) -> Unit
-    ) -> Unit = { _, _, _, respond -> respond(false, null) },
+        GeckoJsPromptKind, String, String, String, (Boolean, String?) -> Unit
+    ) -> Unit = { _, _, _, _, respond -> respond(false, null) },
     private val onGeckoAndroidPermissions: (
         Array<String>, PermissionDelegate.Callback
     ) -> Unit = { _, callback -> callback.reject() },
@@ -4185,7 +4185,24 @@ class BrowserTab(
         // BasePrompt.dismiss() is public. All other PromptDelegate
         // methods have default implementations in 132, so only the
         // ones below are overridden — the rest keep Gecko's baseline
-        // behaviour. AlertPrompt has no public confirm() in 132 (the
+        // behaviour. What that baseline IS was audited type by type
+        // in v0.265.0 against the AAR and the engine's omni.ja (see
+        // the checkpoint): the autocomplete save/select prompts and
+        // the identity-credential prompts read a null result as a
+        // dismissal, which is the only honest answer this app has;
+        // a blocked popup stays blocked; navigator.share reads null
+        // as the standard AbortError. But onChoicePrompt,
+        // onDateTimePrompt and onColorPrompt also default to null,
+        // and their engine consumers read that as "no answer", so
+        // <select> dropdowns and date/time/color inputs in a Gecko
+        // tab currently show no picker at all and their value can
+        // never be changed — recorded in the checkpoint as a
+        // pending decision, since answering them needs picker UIs
+        // this app does not have yet. Every prompt below also
+        // forwards BasePrompt.title (the engine's own attribution
+        // for the asking page) to the dialog since v0.265.0; before
+        // that it was dropped and the dialog showed only a generic
+        // heading. AlertPrompt has no public confirm() in 132 (the
         // BasePrompt one is protected), so an alert's OK button
         // completes the prompt through dismiss(), which is how an
         // alert (a message with a single button) is acknowledged.
@@ -4229,7 +4246,8 @@ class BrowserTab(
             ): GeckoResult<PromptDelegate.PromptResponse> {
                 val result = GeckoResult<PromptDelegate.PromptResponse>()
                 onGeckoJsPrompt(
-                    GeckoJsPromptKind.ALERT, prompt.message ?: "", ""
+                    GeckoJsPromptKind.ALERT, prompt.title.orEmpty(),
+                    prompt.message ?: "", ""
                 ) { _, _ ->
                     try {
                         result.complete(prompt.dismiss())
@@ -4249,7 +4267,8 @@ class BrowserTab(
                 // verified in the 132 AAR: POSITIVE=0, NEGATIVE=2).
                 val result = GeckoResult<PromptDelegate.PromptResponse>()
                 onGeckoJsPrompt(
-                    GeckoJsPromptKind.CONFIRM, prompt.message ?: "", ""
+                    GeckoJsPromptKind.CONFIRM, prompt.title.orEmpty(),
+                    prompt.message ?: "", ""
                 ) { confirmed, _ ->
                     try {
                         result.complete(
@@ -4294,6 +4313,7 @@ class BrowserTab(
                 val result = GeckoResult<PromptDelegate.PromptResponse>()
                 onGeckoJsPrompt(
                     GeckoJsPromptKind.CONFIRM,
+                    prompt.title.orEmpty(),
                     "这个页面说它可能有没保存的内容。要离开这个页面吗？",
                     ""
                 ) { confirmed, _ ->
@@ -4331,6 +4351,7 @@ class BrowserTab(
                 val result = GeckoResult<PromptDelegate.PromptResponse>()
                 onGeckoJsPrompt(
                     GeckoJsPromptKind.CONFIRM,
+                    prompt.title.orEmpty(),
                     "这个页面是提交表单后打开的，重新加载需要把表单再提交一次，" +
                         "可能造成重复提交。要继续吗？",
                     ""
@@ -4362,6 +4383,7 @@ class BrowserTab(
                 val result = GeckoResult<PromptDelegate.PromptResponse>()
                 onGeckoJsPrompt(
                     GeckoJsPromptKind.TEXT,
+                    prompt.title.orEmpty(),
                     prompt.message ?: "",
                     prompt.defaultValue ?: ""
                 ) { confirmed, text ->
