@@ -1078,6 +1078,25 @@ class BrowserTab(
     var canGoForward by mutableStateOf(false)
     var readerActive by mutableStateOf(false)
 
+    /**
+     * Reader-entry late-answer guard (v0.262.0, same family as
+     * the v0.250.0 translate phase guard and the geckoFindSeq
+     * counter): entering reader mode is asynchronous — the
+     * extraction script's answer lands whenever the page gets
+     * round to it. [readerEntrySeq] is bumped by every entry
+     * attempt and by every new load starting, and
+     * [readerEntryPending] marks the window between the entry
+     * call and its answer settling. An answer whose sequence no
+     * longer matches (or whose WebView is no longer this tab's)
+     * belongs to a page that is gone: it is dropped silently —
+     * no reader flag over the new page, no "no article" toast
+     * over a page the user never tried to read, and the
+     * darkening the entry switched off is handed back at page
+     * start instead (see onPageStarted).
+     */
+    private var readerEntrySeq = 0
+    private var readerEntryPending = false
+
     /** Find-in-page match counter text ("2 / 9"); both engines. */
     var findInfo by mutableStateOf("")
 
@@ -1250,32 +1269,43 @@ class BrowserTab(
             return
         }
         setAlgorithmicDarkening(false)
+        val seq = ++readerEntrySeq
+        readerEntryPending = true
         view.evaluateJavascript(
             buildReaderJs(
                 readerFontSizeProvider(),
                 readerPaletteFor(readerBackgroundProvider(), appDarkProvider())
             )
         ) { raw ->
-            // The script answers "ok" only after it found a
-            // qualifying block and rewrote the page; "fail" (or no
-            // answer at all) means there is no article to extract,
-            // so the tab stays on the original page: readerActive is
-            // only set on success (v0.116.0 — before this the flag
-            // was set unconditionally and a failed extraction still
-            // switched the tab into a reader state over an
-            // un-extracted or near-empty page).
-            if (raw != null && raw.contains("ok")) {
-                readerActive = true
-                // The extraction just rewrote the document in
-                // place (v0.124.0): matches and the counter were
-                // computed against the ORIGINAL page, so both go.
-                // A find run from here acts on the extracted
-                // document, as v0.116.0 established.
-                resetFindState()
-                view.clearMatches()
-            } else {
-                setAlgorithmicDarkening(webDarkProvider())
-                onFailed()
+            // Late-answer guard (v0.262.0): a load that started
+            // after this entry bumped the sequence (and page start
+            // already handed the darkening back), and an engine
+            // rebuild replaced the view — either way this answer
+            // describes a page that is gone, so it settles
+            // nothing: no flag, no toast, no darkening change.
+            if (seq == readerEntrySeq && webView === view) {
+                readerEntryPending = false
+                // The script answers "ok" only after it found a
+                // qualifying block and rewrote the page; "fail" (or no
+                // answer at all) means there is no article to extract,
+                // so the tab stays on the original page: readerActive is
+                // only set on success (v0.116.0 — before this the flag
+                // was set unconditionally and a failed extraction still
+                // switched the tab into a reader state over an
+                // un-extracted or near-empty page).
+                if (raw != null && raw.contains("ok")) {
+                    readerActive = true
+                    // The extraction just rewrote the document in
+                    // place (v0.124.0): matches and the counter were
+                    // computed against the ORIGINAL page, so both go.
+                    // A find run from here acts on the extracted
+                    // document, as v0.116.0 established.
+                    resetFindState()
+                    view.clearMatches()
+                } else {
+                    setAlgorithmicDarkening(webDarkProvider())
+                    onFailed()
+                }
             }
         }
     }
@@ -2891,6 +2921,17 @@ class BrowserTab(
                 // drops the old page's matches itself, and the
                 // counter must not keep describing them.
                 resetFindState()
+                // A reader entry still in flight belongs to the
+                // page that is leaving (v0.262.0): invalidate its
+                // answer and hand the darkening — switched off at
+                // entry — back to the setting for the new page.
+                // (A settled entry is not pending; readerActive
+                // itself is settled at page finish.)
+                if (readerEntryPending) {
+                    readerEntryPending = false
+                    readerEntrySeq++
+                    setAlgorithmicDarkening(webDarkProvider())
+                }
                 // The old page's certificate no longer applies.
                 certIssuedTo = ""
                 certIssuedBy = ""

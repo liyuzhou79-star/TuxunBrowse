@@ -12994,7 +12994,18 @@ private fun SniffScreen(
             }
         }
     }
-    LaunchedEffect(tab?.id) {
+    // Keyed on the tab's URL as well as its id (v0.262.0): the
+    // header above the list reads the tab's LIVE title/URL, but
+    // the list itself is a snapshot — a page that navigates
+    // while this screen is open (a redirect chain finishing, a
+    // meta refresh, script navigation) used to leave the old
+    // page's resources listed under the new page's name until
+    // the user thought to tap refresh, and downloads even took
+    // the NEW page as their Referer. A URL change now simply
+    // collects again; the generation guard above keeps the
+    // newest run's answer, and the selection prune below keeps
+    // the restored selection honest against the fresh list.
+    LaunchedEffect(tab?.id, tab?.url) {
         if (tab == null) {
             loading = false
         } else {
