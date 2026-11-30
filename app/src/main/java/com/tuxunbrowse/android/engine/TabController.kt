@@ -2687,6 +2687,42 @@ class BrowserTab(
                     onPageContextMenu(extra, null)
                     true
                 }
+                // Phone / email / geo hits (v0.258.0 context-menu
+                // parity audit): HitTestResult hands the payload
+                // over for all three (the bare number, the bare
+                // address, the location string), but until this
+                // version none of them was consumed — and being
+                // anchor-type hits they start no text selection
+                // either, so a long-press on a phone number, email
+                // or map link in a WebView tab was silently dead.
+                // The Gecko side has always shown the combined
+                // menu for the same links (its ContextElement
+                // carries the full href), where a non-http(s)
+                // target gets copy plus the honest not-openable
+                // note. Feed the same menu here: tel:/mailto:
+                // are rebuilt from the bare payload so the shown
+                // and copied value matches the Gecko side's full
+                // href; the geo payload is passed through as
+                // handed over (the full geo: href on current
+                // WebView builds; a bare address string would
+                // still display and copy honestly under the same
+                // note). No new menu items — this only routes
+                // three more hit types into the existing menu.
+                hit.type == WebView.HitTestResult.PHONE_TYPE &&
+                    !extra.isNullOrBlank() -> {
+                    onPageContextMenu("tel:$extra", null)
+                    true
+                }
+                hit.type == WebView.HitTestResult.EMAIL_TYPE &&
+                    !extra.isNullOrBlank() -> {
+                    onPageContextMenu("mailto:$extra", null)
+                    true
+                }
+                hit.type == WebView.HitTestResult.GEO_TYPE &&
+                    !extra.isNullOrBlank() -> {
+                    onPageContextMenu(extra, null)
+                    true
+                }
                 // Anything else (notably long-press on plain text)
                 // is NOT consumed: the WebView's own text-selection
                 // action mode proceeds as the platform provides it.
