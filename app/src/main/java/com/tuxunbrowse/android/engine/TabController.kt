@@ -1149,6 +1149,36 @@ class BrowserTab(
      * "open over http instead" escape hatch.
      */
     var httpsUpgraded by mutableStateOf(false)
+        private set
+
+    /**
+     * The exact address [noteHttpsUpgraded] marked (v0.239.0
+     * network audit). The boolean alone could go stale: while an
+     * upgraded load is still in flight, the page underneath can
+     * start a navigation of its own (a link tap, a script
+     * redirect), and that load never passes through [load] — if
+     * IT then failed, the error page would offer the http
+     * fallback for an address the app never upgraded, under copy
+     * claiming it did. Both engines therefore re-validate the
+     * marker when a load starts: a load whose starting address
+     * is not the recorded one clears it. A reload of the failed
+     * upgraded page starts at the recorded address, so the
+     * fallback survives manual retries exactly as before.
+     */
+    var httpsUpgradedUrl: String? by mutableStateOf(null)
+        private set
+
+    /** Mark this tab's just-started load as app-upgraded. */
+    fun noteHttpsUpgraded(upgradedUrl: String) {
+        httpsUpgraded = true
+        httpsUpgradedUrl = upgradedUrl
+    }
+
+    /** Clear the upgrade marker and its recorded address. */
+    fun clearHttpsUpgradeMarker() {
+        httpsUpgraded = false
+        httpsUpgradedUrl = null
+    }
 
     /**
      * Latest tab thumbnail (WebView tabs only). At most one bitmap is
@@ -1453,7 +1483,7 @@ class BrowserTab(
         // unavailable fallback page, clearing the flag puts
         // TabContent back into composition, which retries obtain*.
         engineUnavailable = false
-        httpsUpgraded = false
+        clearHttpsUpgradeMarker()
         blockedCount = 0
         certIssuedTo = ""
         certIssuedBy = ""
@@ -1462,6 +1492,21 @@ class BrowserTab(
         // engines must never try to load its internal URL.
         if (target == HOME_URL) {
             loading = false
+            // Going home abandons any load still in flight
+            // (v0.239.0 network audit): the engine is kept alive
+            // past this point, and an unstopped load would finish
+            // in the background and hand the tab its page back —
+            // URL, title and a history visit included — yanking
+            // the user off the home page seconds after they chose
+            // it (the slower the network, the wider the window).
+            // Stop it like the stop button does and close the
+            // progress out the same way, so no bar hangs over the
+            // home page either.
+            when (engine) {
+                Engine.WEBVIEW -> webView?.stopLoading()
+                Engine.GECKO -> geckoSession?.stop()
+            }
+            progress = 100
             return
         }
         loading = true
@@ -2677,6 +2722,18 @@ class BrowserTab(
                 // navigations the page started itself, which never
                 // pass through the app's load().
                 loading = true
+                // HTTPS-first marker hygiene (v0.239.0): a load
+                // starting at any address other than the recorded
+                // upgraded one is not the app's upgrade — clear
+                // the marker so its failure cannot offer the http
+                // fallback under false pretences. The upgraded
+                // load itself (and its manual reloads) starts at
+                // the recorded address and keeps the marker.
+                if (httpsUpgraded && startedUrl != null &&
+                    startedUrl != httpsUpgradedUrl
+                ) {
+                    clearHttpsUpgradeMarker()
+                }
                 // Fingerprint profile (v0.144.0): reconcile
                 // first, before the other two scripts.
                 syncFingerprintScript(wv)
@@ -2821,7 +2878,7 @@ class BrowserTab(
                 // onPageFinished, but onReceivedError has already
                 // set loadError by then, so the marker survives
                 // exactly for the error page's http fallback button.
-                if (loadError == null) httpsUpgraded = false
+                if (loadError == null) clearHttpsUpgradeMarker()
                 val u = finishedUrl ?: return
                 if (readerActive) {
                     // A real navigation out of (or the reload ending)
@@ -2831,6 +2888,13 @@ class BrowserTab(
                     setAlgorithmicDarkening(webDarkProvider())
                 }
                 readerActive = false
+                // A load the user already left by going home
+                // (v0.239.0): [load] stops it, but a finish that
+                // was already queued must not resurrect the page —
+                // no URL, title, history or certificate sync. Any
+                // later real navigation writes url first (through
+                // load()), so this gate opens itself.
+                if (url == HOME_URL) return
                         url = u
                 title = wv.title ?: ""
                 canGoBack = wv.canGoBack()
@@ -3451,7 +3515,14 @@ class BrowserTab(
                 perms: MutableList<GeckoSession.PermissionDelegate.ContentPermission>,
                 hasUserGesture: Boolean
             ) {
-                if (newUrl != null) {
+                // A homed tab stays homed (v0.239.0): [load]
+                // stops the abandoned load, but a location change
+                // already in flight must not move the tab off the
+                // home page or write a history visit for a page
+                // the user never saw. A later real navigation
+                // writes url first (through load()), so this gate
+                // opens itself.
+                if (newUrl != null && url != HOME_URL) {
                     url = newUrl
                     if (!incognito && newUrl.startsWith("http")) onVisit(title, newUrl)
                 }
@@ -3586,6 +3657,13 @@ class BrowserTab(
             override fun onPageStart(s: GeckoSession, startUrl: String) {
                 // A fresh load is under way; any earlier failure is over.
                 loadError = null
+                // HTTPS-first marker hygiene (v0.239.0), the
+                // WebView twin in onPageStarted: a load starting
+                // anywhere other than the recorded upgraded
+                // address is not the app's upgrade.
+                if (httpsUpgraded && startUrl != httpsUpgradedUrl) {
+                    clearHttpsUpgradeMarker()
+                }
                 // Loading state (v0.139.0): also covers navigations
                 // the page started itself.
                 loading = true
@@ -3618,7 +3696,7 @@ class BrowserTab(
                 // successful stop with no error state, kept when
                 // the load failed (onLoadError set loadError), so
                 // the error page can offer its http fallback.
-                if (success && loadError == null) httpsUpgraded = false
+                if (success && loadError == null) clearHttpsUpgradeMarker()
             }
         }
         // Blocked-content counter (v0.214.0 old-conclusion review):

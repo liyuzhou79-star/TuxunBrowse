@@ -4657,8 +4657,16 @@ fun BrowserApp(
             val active = activeFpTab()
             if (active != null && active.isHome) {
                 active.load(target)
+                // The upgrade marker rides along (v0.239.0):
+                // without it a failed upgraded open in this
+                // group could never offer the error page's http
+                // fallback — the shell has wired that button
+                // since v0.172.0, but no fingerprint path ever
+                // set the marker, so it could never appear.
+                if (target != url) active.noteHttpsUpgraded(target)
             } else {
-                newFpTab(target)
+                val fpTab = newFpTab(target)
+                if (target != url) fpTab.noteHttpsUpgraded(target)
             }
             screen = Screen.BROWSER
             return
@@ -4667,18 +4675,18 @@ fun BrowserApp(
         var tab = existing ?: newTab(store.mainEngine, false, target)
         // A tab created for this address loads target on its own;
         // only the upgrade marker is ours to set.
-        if (existing == null && target != url) tab.httpsUpgraded = true
+        if (existing == null && target != url) tab.noteHttpsUpgraded(target)
         if (tab.engine == Engine.GECKO &&
             effectiveEngine(Engine.GECKO, target) == Engine.WEBVIEW
         ) {
             tab = replaceTabEngine(tab, Engine.WEBVIEW)
             // The replacement loads target afresh, so an upgraded
             // open stays marked across the engine switch.
-            if (target != url) tab.httpsUpgraded = true
+            if (target != url) tab.noteHttpsUpgraded(target)
         }
         if (tab.url != target) {
             tab.load(target)
-            if (target != url) tab.httpsUpgraded = true
+            if (target != url) tab.noteHttpsUpgraded(target)
         }
         screen = Screen.BROWSER
     }
@@ -4731,14 +4739,17 @@ fun BrowserApp(
             val active = activeFpTab()
             if (active != null && active.isHome) {
                 active.load(target)
+                // Upgrade marker, same v0.239.0 fix as openUrl.
+                if (target != url) active.noteHttpsUpgraded(target)
             } else {
-                newFpTab(target)
+                val fpTab = newFpTab(target)
+                if (target != url) fpTab.noteHttpsUpgraded(target)
             }
             screen = Screen.BROWSER
             return
         }
         val tab = newTab(store.mainEngine, false, target)
-        if (target != url) tab.httpsUpgraded = true
+        if (target != url) tab.noteHttpsUpgraded(target)
         screen = Screen.BROWSER
     }
 
@@ -5002,7 +5013,8 @@ fun BrowserApp(
                                 .FpProxyControl.clear()
                         }
                     },
-                    pageTouchTick = pageTouchTick
+                    pageTouchTick = pageTouchTick,
+                    httpsFirstEnabled = store.httpsFirstEnabled
                 )
             } else {
             BrowserScreen(
@@ -5066,7 +5078,7 @@ fun BrowserApp(
                         val tab = activeTab()
                         tab?.load(target)
                         if (tab != null && target != resolved) {
-                            tab.httpsUpgraded = true
+                            tab.noteHttpsUpgraded(target)
                         }
                     }
                 },
@@ -9473,7 +9485,16 @@ private fun BrowserScreen(
                 }
             } else {
                 FilledTonalIconButton(
-                    onClick = { showMenu = false; activeTab?.reload() }
+                    // Through onReloadPage, not a bare reload
+                    // (v0.239.0): every other manual reload entry
+                    // (error page, pull-to-refresh, and all four
+                    // fingerprint-shell entries) re-arms the
+                    // network-restore auto-reload shot first; this
+                    // button was the one that did not, so a manual
+                    // retry from the menu that failed again could
+                    // never earn the automatic shot when the
+                    // network came back.
+                    onClick = { showMenu = false; onReloadPage() }
                 ) {
                     Icon(
                         Icons.Filled.Refresh,
@@ -14915,7 +14936,15 @@ private fun FingerprintShell(
     // Page-touch counter (v0.227.0): bumps when a finger lands
     // on the web page; the shell watches it to hand address-bar
     // focus (and the keyboard) back to the page.
-    pageTouchTick: Int = 0
+    pageTouchTick: Int = 0,
+    // The user's HTTPS-first switch (v0.239.0): this shell's
+    // address bar is an address bar like the normal shell's, so
+    // typed input here takes the same upgrade (and the same
+    // upgrade marker) the normal shell's onNavigate applies.
+    // Until this version the shell loaded the resolved address
+    // exactly as typed, so the setting silently did not apply
+    // in this mode.
+    httpsFirstEnabled: Boolean = false
 ) {
     val context = LocalContext.current
     val shellScope = rememberCoroutineScope()
@@ -15117,7 +15146,14 @@ private fun FingerprintShell(
             ).show()
             return
         }
-        tab.load(resolveInput(text, searchEngine))
+        // HTTPS first (v0.77.0 rule, this shell since v0.239.0):
+        // the same upgrade + marker the normal shell's typed
+        // input applies, so a failed upgraded open here offers
+        // the error page's one-off http fallback too.
+        val resolvedInput = resolveInput(text, searchEngine)
+        val target = upgradeToHttps(resolvedInput, httpsFirstEnabled)
+        tab.load(target)
+        if (target != resolvedInput) tab.noteHttpsUpgraded(target)
         // Hand focus (and the keyboard) back to the page
         // (v0.227.0): this shell's submit used to leave both
         // behind — the results loaded under a still-open
