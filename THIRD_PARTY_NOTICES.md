@@ -66,3 +66,32 @@ specifications and public measurement data.
   served as the yardstick for auditing that the payload's
   audio noise stays orders of magnitude below the real
   cross-device spread; no code is included.
+
+## Built-in block lists
+
+Since 0.229.0 the WebView-side ad/tracker blocking uses
+snapshots of public filter lists, converted to plain host
+entries (only pure domain rules convert; path, regex and
+cosmetic rules are not carried over). The snapshots shipped
+in this version were taken on 2026-11-30 and are updated
+with app releases, never fetched at runtime.
+
+- HaGeZi Multi PRO (GPL-3.0) — version 2026.1129.2334.51.
+  Part of the standard level.
+  Source: https://github.com/hagezi/dns-blocklists
+- OISD Big (GPL-3.0) — version 202611300505.
+  Part of the standard level.
+  Source: https://oisd.nl
+- anti-AD (MIT) — version 20261129074951.
+  Part of the standard level.
+  Source: https://github.com/privacy-protection-tools/anti-AD
+- EasyList (GPL-3.0 / CC BY-SA 3.0 dual license) — version
+  202611300532. Hosts not already covered by the standard
+  level form the strict level's extra list.
+  Source: https://easylist.to
+- EasyPrivacy (GPL-3.0 / CC BY-SA 3.0 dual license) —
+  version 202611300532. Same role as EasyList.
+  Source: https://easylist.to
+
+The app itself is GPL-3.0, which is compatible with
+redistributing these lists alongside it.

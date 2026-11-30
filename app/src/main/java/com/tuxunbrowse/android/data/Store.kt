@@ -605,11 +605,14 @@ fun webViewCacheSizeBytes(cacheDir: java.io.File?, dataDir: java.io.File): Long 
 
 /**
  * Enhanced tracking protection level (v0.92.0), modelled on
- * Firefox's standard / strict choice. Both levels share the base
- * block list and the engines' built-in anti-tracking; STRICT adds
- * the strict host list on the WebView side and, on the Gecko side,
- * the kernel's STRICT category set (which adds content trackers,
- * cryptominers and fingerprinters) plus fingerprinting protection.
+ * Firefox's standard / strict choice. Both levels share the
+ * engines' built-in anti-tracking; on the WebView side STANDARD
+ * uses the three shipped public lists (HaGeZi Multi PRO, OISD Big,
+ * anti-AD) plus the hand-reviewed supplement, and STRICT adds the
+ * EasyList + EasyPrivacy hosts on top (v0.229.0 list composition).
+ * On the Gecko side STRICT additionally selects the kernel's
+ * STRICT category set (which adds content trackers, cryptominers
+ * and fingerprinters) plus fingerprinting protection.
  */
 enum class TrackingProtectionLevel(val id: String, val label: String) {
     STANDARD("standard", "标准"),

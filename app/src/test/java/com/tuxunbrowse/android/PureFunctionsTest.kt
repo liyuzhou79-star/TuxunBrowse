@@ -1060,36 +1060,56 @@ class HttpsUpgradeTest {
 }
 
 /**
- * Built-in ad/tracker blocklist hygiene (v0.77.0 expansion): the
- * list must stay duplicate-free, every entry a plain domain (no
- * scheme, path or wildcard), and ordinary sites — including their
- * subdomains — must never be blocked, while known ad hosts and
- * their subdomains are.
+ * Built-in ad/tracker blocklist hygiene (v0.229.0 public lists):
+ * the shipped assets must stay duplicate-free, every entry a
+ * plain domain (no scheme, path or wildcard), and ordinary
+ * sites — including their subdomains — must never be blocked,
+ * while known ad hosts and their subdomains are.
  */
 class AdBlockerListTest {
 
     @Test
-    fun listHasNoDuplicates() {
+    fun shippedListsHaveNoDuplicates() {
+        val standard =
+            BlocklistTestData.assetLines(AdBlocker.STANDARD_ASSET)
+        val strict =
+            BlocklistTestData.assetLines(AdBlocker.STRICT_ASSET)
+        assertEquals(standard.size, standard.toSet().size)
+        assertEquals(strict.size, strict.toSet().size)
         assertEquals(
-            AdBlocker.blockedHostList.size,
-            AdBlocker.blockedHostList.toSet().size
+            AdBlocker.supplementHostList.size,
+            AdBlocker.supplementHostList.toSet().size
         )
+        BlocklistTestData.ensureInstalled()
+        // Installed counts: the standard asset plus the supplement
+        // (the two are disjoint — BlocklistAssetTest pins that),
+        // the strict asset alone on the strict side.
         assertEquals(
-            AdBlocker.blockedHostList.size,
+            standard.size + AdBlocker.supplementHostList.size,
             AdBlocker.blockedHostCount
         )
+        assertEquals(strict.size, AdBlocker.strictHostCount)
     }
 
     @Test
     fun everyEntryIsAPlainDomain() {
         val domain = Regex("^[a-z0-9-]+(\\.[a-z0-9-]+)+$")
-        AdBlocker.blockedHostList.forEach { entry ->
+        BlocklistTestData.assetLines(AdBlocker.STANDARD_ASSET)
+            .forEach { entry ->
+                assertTrue("bad entry: $entry", domain.matches(entry))
+            }
+        BlocklistTestData.assetLines(AdBlocker.STRICT_ASSET)
+            .forEach { entry ->
+                assertTrue("bad entry: $entry", domain.matches(entry))
+            }
+        AdBlocker.supplementHostList.forEach { entry ->
             assertTrue("bad entry: $entry", domain.matches(entry))
         }
     }
 
     @Test
     fun ordinarySitesAndTheirSubdomainsAreNotBlocked() {
+        BlocklistTestData.ensureInstalled()
         val ordinary = listOf(
             "baidu.com", "google.com", "github.com", "bilibili.com",
             "taobao.com", "jd.com", "zhihu.com", "weibo.com"
@@ -1113,6 +1133,7 @@ class AdBlockerListTest {
 
     @Test
     fun knownAdHostsAndTheirSubdomainsAreBlocked() {
+        BlocklistTestData.ensureInstalled()
         assertTrue(AdBlocker.isAdRequest("https://doubleclick.net/"))
         assertTrue(
             AdBlocker.isAdRequest("https://ads.doubleclick.net/serve")

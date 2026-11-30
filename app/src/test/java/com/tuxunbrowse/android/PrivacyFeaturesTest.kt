@@ -76,33 +76,34 @@ class PrivacyFeaturesTest {
 
     @Test
     fun strictLevelWidensTheBlockList() {
-        // Base-list hosts are blocked at both levels.
+        BlocklistTestData.ensureInstalled()
+        // Standard-list hosts are blocked at both levels.
         assertTrue(AdBlocker.isAdRequest("https://doubleclick.net/"))
         assertTrue(
             AdBlocker.isAdRequest("https://doubleclick.net/", strict = true)
         )
-        // Strict-list hosts only at STRICT.
-        assertFalse(AdBlocker.isAdRequest("https://static.hotjar.com/x.js"))
+        // Strict-only hosts (the EasyList + EasyPrivacy additions
+        // of v0.229.0) block only at STRICT; subdomains count too.
+        assertFalse(
+            AdBlocker.isAdRequest("https://analytics.pinterest.com/x.js")
+        )
         assertTrue(
             AdBlocker.isAdRequest(
-                "https://static.hotjar.com/x.js", strict = true
+                "https://analytics.pinterest.com/x.js", strict = true
             )
         )
-        assertFalse(AdBlocker.isAdRequest("https://coinhive.com/miner.js"))
+        // Hosts the pre-v0.229.0 hand-kept strict list carried are
+        // covered by the public lists (or the supplement) now and
+        // block at both levels.
+        assertTrue(AdBlocker.isAdRequest("https://coinhive.com/miner.js"))
+        assertTrue(AdBlocker.isAdRequest("https://static.hotjar.com/x.js"))
         assertTrue(
-            AdBlocker.isAdRequest(
-                "https://coinhive.com/miner.js", strict = true
-            )
+            AdBlocker.isAdRequest("https://cdn.clicktale.net/x.js")
         )
-        // Subdomains of strict hosts count too.
-        assertTrue(
-            AdBlocker.isAdRequest(
-                "https://cdn.clicktale.net/x.js", strict = true
-            )
-        )
-        // v0.94.0 false-positive review: parent domains whose
-        // subdomains (or apex) host the vendor's own customer app
-        // were withdrawn — suffix matching would break those apps.
+        // v0.94.0 false-positive review, carried into the public
+        // lists' conversion (v0.229.0): parent domains and
+        // customer-app subdomains hosting the vendor's own app
+        // stay reachable at both levels.
         assertFalse(
             AdBlocker.isAdRequest(
                 "https://api.segment.com/v1", strict = true
@@ -118,9 +119,14 @@ class PrivacyFeaturesTest {
                 "https://mixpanel.com/x.js", strict = true
             )
         )
-        // api.segment.io needs no strict entry: the base list's
-        // segment.io suffix already covers it at every level.
+        assertFalse(
+            AdBlocker.isAdRequest("https://hotjar.com/", strict = true)
+        )
+        // Dedicated collection endpoints the public lists name
+        // individually still block: api.segment.io is covered by
+        // the lists' segment.io entry at every level.
         assertTrue(AdBlocker.isAdRequest("https://api.segment.io/v1"))
+        assertTrue(AdBlocker.isAdRequest("https://api.mixpanel.com/v1"))
         // Normal content is never blocked at either level.
         assertFalse(
             AdBlocker.isAdRequest("https://www.baidu.com/", strict = true)
@@ -129,17 +135,23 @@ class PrivacyFeaturesTest {
 
     @Test
     fun strictListHasNoDuplicatesAndNoBaseOverlapSurprises() {
-        assertEquals(
-            AdBlocker.strictHostList.size,
-            AdBlocker.strictHostList.toSet().size
-        )
-        assertTrue(AdBlocker.strictHostList.size >= 20)
-        // No strict entry may be redundant: neither an exact base
-        // entry nor one already covered by a base suffix.
-        for (host in AdBlocker.strictHostList) {
+        val standardLines =
+            BlocklistTestData.assetLines(AdBlocker.STANDARD_ASSET)
+        val strictLines =
+            BlocklistTestData.assetLines(AdBlocker.STRICT_ASSET)
+        assertEquals(strictLines.size, strictLines.toSet().size)
+        assertTrue(strictLines.size >= 20)
+        // No strict entry may be redundant: neither an exact
+        // standard entry nor one already covered by a standard
+        // suffix (the conversion subtracted the standard union
+        // before minimising).
+        val standardSet = standardLines.toSet()
+        for (host in strictLines) {
             assertFalse(
-                "strict entry already covered by base list: $host",
-                AdBlocker.isAdRequest("https://$host/")
+                "strict entry already covered by standard list: $host",
+                AdBlocker.isBlockedIn(
+                    host, standardSet, emptySet(), strict = false
+                )
             )
         }
     }

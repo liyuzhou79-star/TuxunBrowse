@@ -756,6 +756,16 @@ fun BrowserApp(
             }
         }
     }
+    // Blocklist warm-up (v0.229.0): the shipped host lists are
+    // several MB of text and parse into the lookup sets on a
+    // background thread (AdBlocker.ensureLoaded). Kicking it off
+    // at the first frame keeps the first page load from racing
+    // the parse; until it lands, matching runs on the small
+    // built-in supplement table. ensureLoaded is idempotent and
+    // non-blocking, so this is just the earliest convenient call.
+    LaunchedEffect(Unit) {
+        AdBlocker.ensureLoaded(context.applicationContext)
+    }
     // Page-guard payload warm-up (v0.95.0 startup audit): the
     // payload is a ~150 KB asset read plus assembly, cached per
     // process by GuardScript — but the first WebView tab used to
@@ -19849,7 +19859,8 @@ private fun SettingsScreen(
             }
             item {
                 Text(
-                    "内置名单共 ${AdBlocker.blockedHostCount} 个域名；" +
+                    "内置名单共 ${AdBlocker.blockedHostCount} 个域名（标准档），" +
+                        "严格档再多 ${AdBlocker.strictHostCount} 个；" +
                         "单页拦截数可在网站信息里看，两个内核都统计。",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -20326,10 +20337,11 @@ private fun SettingsScreen(
                                 if (level ==
                                     TrackingProtectionLevel.STRICT
                                 ) {
-                                    "多拦指纹追踪、挖矿脚本和更多跟踪；" +
+                                    "在标准档之上再加两份名单，拦得更多；" +
                                         "少数网站可能显示不正常。"
                                 } else {
-                                    "拦截常见广告与跟踪，网站一般都能正常用。"
+                                    "用三份公开名单拦截广告与跟踪，" +
+                                        "网站一般都能正常用。"
                                 }
                             )
                         },

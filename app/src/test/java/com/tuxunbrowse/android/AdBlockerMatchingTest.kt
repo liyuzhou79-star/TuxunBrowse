@@ -3,6 +3,7 @@ package com.tuxunbrowse.android
 import com.tuxunbrowse.android.engine.AdBlocker
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.BeforeClass
 import org.junit.Test
 
 /**
@@ -13,8 +14,35 @@ import org.junit.Test
  * glued-on prefixes, listed names parked under an attacker's
  * domain, trailing root dots, case, ports, userinfo, IP literals,
  * malformed URLs and the strict list's on/off boundary.
+ *
+ * Since v0.229.0 the shipped lists are large public-list assets;
+ * the pure walk is pinned here against small synthetic sets via
+ * [AdBlocker.isBlockedIn], and the URL entry point is exercised
+ * against the real installed lists with hosts verified against
+ * the shipped snapshot.
  */
 class AdBlockerMatchingTest {
+
+    companion object {
+        @JvmStatic
+        @BeforeClass
+        fun installShippedLists() {
+            BlocklistTestData.ensureInstalled()
+        }
+
+        private val SYNTH_STANDARD = setOf(
+            "doubleclick.net", "google-analytics.com",
+            "segment.io", "51.la"
+        )
+        private val SYNTH_STRICT = setOf(
+            "coinhive.com", "static.hotjar.com"
+        )
+    }
+
+    private fun blockedIn(host: String?, strict: Boolean = false) =
+        AdBlocker.isBlockedIn(host, SYNTH_STANDARD, SYNTH_STRICT, strict)
+
+    // ---- URL entry point against the shipped lists ----
 
     @Test
     fun listedApexAndSubdomainsAreBlocked() {
@@ -81,43 +109,20 @@ class AdBlockerMatchingTest {
     }
 
     @Test
-    fun strictHostsOnlyBlockAtStrictLevel() {
-        assertFalse(AdBlocker.isAdRequest("https://coinhive.com/miner.js"))
-        assertTrue(AdBlocker.isAdRequest("https://coinhive.com/miner.js", strict = true))
-        assertTrue(
-            AdBlocker.isAdRequest("https://cdn.coinhive.com/miner.js", strict = true)
-        )
-        assertTrue(
-            AdBlocker.isAdRequest("https://static.hotjar.com/c.js", strict = true)
-        )
-        assertFalse(AdBlocker.isAdRequest("https://static.hotjar.com/c.js"))
-    }
-
-    @Test
-    fun strictLevelKeepsBaseListAndBoundaries() {
-        assertTrue(AdBlocker.isAdRequest("https://ads.doubleclick.net/", strict = true))
-        assertFalse(AdBlocker.isAdRequest("https://notcoinhive.com/", strict = true))
+    fun strictOnlyHostsNeedTheStrictLevel() {
+        // analytics.pinterest.com comes from EasyPrivacy: the
+        // shipped STANDARD lists do not cover it, the STRICT
+        // extra list does (verified against the 2026-11-30
+        // snapshot).
         assertFalse(
-            AdBlocker.isAdRequest("https://coinhive.com.evil.com/", strict = true)
+            AdBlocker.isAdRequest("https://analytics.pinterest.com/x.js")
         )
-        // Withdrawn in the v0.94.0 false-positive review: the
-        // vendor's own parent domain must stay reachable even at
-        // strict level.
-        assertFalse(AdBlocker.isAdRequest("https://hotjar.com/", strict = true))
-        assertFalse(AdBlocker.isAdRequest("https://app.hotjar.com/", strict = true))
+        assertTrue(
+            AdBlocker.isAdRequest(
+                "https://analytics.pinterest.com/x.js", strict = true
+            )
+        )
     }
-
-    @Test
-    fun ordinarySitesStayReachableAtBothLevels() {
-        assertFalse(AdBlocker.isAdRequest("https://example.com/", strict = true))
-        assertFalse(AdBlocker.isAdRequest("https://www.baidu.com/", strict = true))
-        assertFalse(AdBlocker.isAdRequest("https://github.com/", strict = true))
-    }
-
-    // ---- isBlockedHost: the host-direct entry the WebView request
-    // hook uses (v0.171.0). It must agree with isAdRequest on every
-    // shape the platform's Uri parser can hand it, because the two
-    // entry points now share one matching core.
 
     @Test
     fun hostEntryMatchesListedApexAndSubdomains() {
@@ -147,14 +152,6 @@ class AdBlockerMatchingTest {
     }
 
     @Test
-    fun hostEntryHonoursStrictBoundary() {
-        assertFalse(AdBlocker.isBlockedHost("cdn.coinhive.com"))
-        assertTrue(AdBlocker.isBlockedHost("cdn.coinhive.com", strict = true))
-        assertTrue(AdBlocker.isBlockedHost("static.hotjar.com", strict = true))
-        assertFalse(AdBlocker.isBlockedHost("hotjar.com", strict = true))
-    }
-
-    @Test
     fun hostEntryAgreesWithUrlEntry() {
         // One matching core, two doors: for each pair the verdict
         // must be identical, or the WebView hook and the Gecko
@@ -177,5 +174,44 @@ class AdBlockerMatchingTest {
                     AdBlocker.isAdRequest(url, strict = true)
             )
         }
+    }
+
+    // ---- The pure suffix walk, against synthetic sets ----
+
+    @Test
+    fun walkBlocksListedApexAndSubdomainsOnly() {
+        assertTrue(blockedIn("doubleclick.net"))
+        assertTrue(blockedIn("ads.doubleclick.net"))
+        assertTrue(blockedIn("a.b.doubleclick.net"))
+        assertFalse(blockedIn("notdoubleclick.net"))
+        assertFalse(blockedIn("doubleclick.net.evil.com"))
+        assertFalse(blockedIn("example.com"))
+        assertFalse(blockedIn(null))
+        assertFalse(blockedIn(""))
+        assertFalse(blockedIn("."))
+    }
+
+    @Test
+    fun walkNormalisesCaseAndTrailingDot() {
+        assertTrue(blockedIn("ADS.DoubleClick.NET"))
+        assertTrue(blockedIn("ads.doubleclick.net."))
+    }
+
+    @Test
+    fun walkHonoursTheStrictBoundary() {
+        assertFalse(blockedIn("coinhive.com"))
+        assertTrue(blockedIn("coinhive.com", strict = true))
+        assertTrue(blockedIn("cdn.coinhive.com", strict = true))
+        assertTrue(blockedIn("static.hotjar.com", strict = true))
+        assertFalse(blockedIn("static.hotjar.com"))
+        // Strict keeps the standard list and its boundaries.
+        assertTrue(blockedIn("ads.doubleclick.net", strict = true))
+        assertFalse(blockedIn("notcoinhive.com", strict = true))
+        assertFalse(blockedIn("coinhive.com.evil.com", strict = true))
+        // The v0.94.0 shape: a withdrawn vendor parent stays
+        // reachable even at strict level when only a dedicated
+        // subdomain is listed.
+        assertFalse(blockedIn("hotjar.com", strict = true))
+        assertFalse(blockedIn("app.hotjar.com", strict = true))
     }
 }

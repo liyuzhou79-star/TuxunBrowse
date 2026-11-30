@@ -1,203 +1,170 @@
 package com.tuxunbrowse.android.engine
 
+import android.content.Context
 import com.tuxunbrowse.android.data.hostOf
+import java.util.concurrent.Executors
 
 /**
- * Built-in ad/tracker host blocklist. A request is blocked when its host
- * is one of these domains or a subdomain of one. Host-only matching keeps
- * false positives low: normal pages on the same registrable domain as an
- * ad service (for example Baidu search) are not affected, only the ad
- * subdomains are listed.
+ * Built-in ad/tracker host blocking (v0.229.0 lists). A request is
+ * blocked when its host is a listed domain or a subdomain of one.
+ * Host-only matching keeps false positives low: normal pages on the
+ * same registrable domain as an ad service are not affected, only
+ * the listed hosts are.
  *
- * List discipline (v0.77.0 expansion): only domains dedicated to ad
- * delivery, ad mediation, analytics/tracking collection, push/pop
- * monetisation or mobile ad SDK traffic belong here. A domain that
- * also serves normal content (search, social, video, shopping, a
- * company/product site, a general CDN) never belongs, however many
- * ads it carries — when only some subdomains are ad-dedicated, the
- * subdomain is listed instead of the registrable domain.
+ * Where the lists come from (snapshots of 2026-11-30, converted to
+ * plain host entries with the same policy the v0.228.0 survey used:
+ * only pure domain rules — path, regex and cosmetic rules do not
+ * convert — minus the lists' own pure-domain exceptions):
+ *
+ * - STANDARD level: the union of HaGeZi Multi PRO, OISD Big and
+ *   anti-AD, shipped as the asset `blocklist_standard.txt`.
+ * - STRICT level: everything in STANDARD plus the hosts of
+ *   EasyList + EasyPrivacy that STANDARD does not already cover,
+ *   shipped as the asset `blocklist_strict.txt`.
+ * - A small hand-reviewed supplement (below) rides along with
+ *   STANDARD: the domestic ad-subdomain picks of the pre-v0.229.0
+ *   hand-kept list and the surviving picks of the v0.94.0
+ *   false-positive review that the public lists do not cover.
+ *
+ * The v0.94.0 review discipline is carried into the conversion:
+ * vendor parent domains whose subdomains (or apex) host the
+ * vendor's own customer app stay reachable even when a public list
+ * names them (hotjar.com, mixpanel.com, segment.com and fourteen
+ * more), and so do the handful of customer-app subdomains under
+ * them (app.logrocket.com, app.segment.com, ...). Dedicated
+ * collection subdomains the lists name individually
+ * (api.mixpanel.com, cdn.logrocket.io) stand as listed.
+ *
+ * Loading: the assets are several MB of text, so they are parsed
+ * into the lookup sets on a background thread ([ensureLoaded],
+ * kicked off from the first frame). Until the parse lands,
+ * matching runs on the supplement alone — a second or two at cold
+ * start with the hand-reviewed core already active. The lookup
+ * itself walks the host's own suffixes against the sets, so it
+ * stays O(1)-ish per request no matter how large the lists grow.
  */
 object AdBlocker {
-    /**
-     * The raw list, kept as a list (not a set) so the unit tests can
-     * prove it carries no duplicates; [blockedHosts] is the lookup
-     * set built from it.
-     */
-    val blockedHostList: List<String> = listOf(
-        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-        "google-analytics.com", "googletagmanager.com", "googletagservices.com",
-        "adservice.google.com", "ads.yahoo.com", "amazon-adsystem.com",
-        "scorecardresearch.com", "taboola.com", "outbrain.com",
-        "criteo.com", "rubiconproject.com", "pubmatic.com",
-        "openx.net", "adnxs.com", "adsrvr.org",
-        "moatads.com", "zedo.com", "adform.net",
-        "smartadserver.com", "lijit.com", "casalemedia.com",
-        "contextweb.com", "advertising.com", "quantserve.com",
-        "mathtag.com", "bluekai.com", "demdex.net",
-        "krxd.net", "exelator.com", "eyeota.net",
-        "rfihub.com", "adroll.com", "bidswitch.net",
-        "sharethrough.com", "gumgum.com", "triplelift.com",
-        "indexww.com", "sovrn.com", "media.net",
-        "bidvertiser.com", "infolinks.com", "viglink.com",
-        "skimlinks.com", "33across.com", "nativo.com",
-        "teads.tv", "spotxchange.com", "rhythmone.com",
-        "tremorhub.com", "undertone.com", "kargo.com",
-        "conversantmedia.com", "valueclickmedia.com", "fastclick.net",
-        "burstmedia.com", "specificmedia.com", "collective-media.net",
-        "adtech.com", "adtechus.com", "sascdn.com",
-        "criteo.net", "yieldmanager.com", "rightmedia.com",
-        "rmxads.com", "adsonar.com", "quigo.com",
-        "pulse360.com", "adblade.com", "adbrite.com",
-        "adpepper.com", "buysellads.com", "carbonads.com",
-        "advertserve.com", "adbutler.com", "ox-d.com",
-        "adswizz.com", "vidoomy.com", "seedtag.com",
-        "primis.tech", "brid.tv", "jwpltx.com",
-        "connatix.com", "districtm.io", "peer39.com",
-        "doubleverify.com", "iasds01.com", "integralads.com",
-        "moatpixel.com", "adsafeprotected.com", "flashtalking.com",
-        "innovid.com", "sizmek.com", "adition.com",
-        "adform.com", "underdogmedia.com", "lkqd.net",
-        "tremorvideo.com", "brightroll.com", "adap.tv",
-        "amobee.com", "dataxu.com", "xaxis.com",
-        "appnexus.com", "thetradedesk.com", "springserve.com",
-        "beachfront.com", "adcolony.com", "vungle.com",
-        "liftoff.io", "moloco.com", "applovin.com",
-        "applvn.com", "chartboost.com", "unityads.unity3d.com",
-        "ironsrc.com", "supersonicads.com", "tapjoy.com",
-        "fyber.com", "inner-active.mobi", "smaato.net",
-        "pubnative.net", "mintegral.com", "mtgglobals.com",
-        "pangle.io", "pangleglobal.com", "startapp.com",
-        "ogury.com", "adikteev.com", "mopub.com",
-        "inmobi.com", "vserv.com", "airpush.com",
-        "leadbolt.com", "millennialmedia.com", "mobfox.com",
-        "madvertise.com", "admarvel.com", "greystripe.com",
-        "medialets.com", "nexage.com", "admeld.com",
-        "flurry.com", "appsflyer.com", "adjust.com",
-        "adjust.io", "kochava.com", "tenjin.io",
-        "singular.net", "segment.io", "heapanalytics.com",
-        "fullstory.com", "mouseflow.com", "crazyegg.com",
-        "inspectlet.com", "luckyorange.com", "hs-analytics.net",
-        "hs-scripts.com", "hsadspixel.net", "hsleadflows.net",
-        "mktoresp.com", "pi.pardot.com", "en25.com",
-        "addthis.com", "sharethis.com", "popads.net",
-        "popcash.net", "propellerads.com", "adcash.com",
-        "mgid.com", "revcontent.com", "adsterra.com",
-        "hilltopads.net", "exoclick.com", "juicyads.com",
-        "trafficjunky.com", "popmyads.com", "poptm.com",
-        "clickadu.com", "hilltopads.com", "trafficfactory.com",
-        "trafficstars.com", "exosrv.com", "exdynsrv.com",
-        "plugrush.com", "adskeeper.com", "adspyglass.com",
-        "ad-maven.com", "pushengage.com", "pushwoosh.com",
-        "pushcrew.com", "subscribers.com", "aimtell.com",
-        "notix.co", "evadav.com", "galaksion.com",
-        "mondiad.com", "mybid.io", "richads.com",
-        "push.house", "pushground.com", "daopush.com",
-        "onclickmax.com", "onclickads.net", "popunder.net",
-        "terraclicks.com", "clickpapa.com", "adxpansion.com",
-        "bat.bing.com", "clarity.ms", "assoc-amazon.com",
-        "rcm.amazon.com", "omtrdc.net", "2o7.net",
-        "adobedtm.com", "quantcast.com", "imrworldwide.com",
-        "bam.nr-data.net", "pos.baidu.com", "cpro.baidu.com",
-        "union.baidu.com", "tanx.com", "mmstat.com",
-        "cnzz.com", "gdt.qq.com", "eiv.baidu.com",
-        "hm.baidu.com", "tongji.baidu.com", "cpro2.baidu.com",
-        "mobads.baidu.com", "mobads-logs.baidu.com", "afd.baidu.com",
-        "rigel.baidustatic.com", "eclick.baidu.com", "adx.baidu.com",
-        "atanx.alimama.com", "afpeng.alimama.com", "51.la",
-        "umeng.com", "alog.umeng.co", "mob.com",
-        "growingio.com", "mtj.baidu.com", "pangolin-sdk-toutiao.com",
-        "pangle.cn", "ad.toutiao.com", "adimg.uve.weibo.com",
-        "alitui.weibo.com", "sax.sina.com.cn", "ad.sina.com.cn",
-        "e.qq.com", "pgdt.gtimg.cn", "tajs.qq.com",
-        "adsmind.gdtimg.com", "sigmob.cn", "ad.kuaishou.com",
-        "ads.kuaishou.com", "adimg.kuaishou.com", "miads.com",
-        "ad.mi.com", "ads.mi.com", "tracking.miui.com",
-        "ad.xiaomi.com", "adapi.xiaomi.com", "ad.huawei.com",
-        "ads.huawei.com", "metrics.data.huawei.com", "ad.oppo.com",
-        "ads.oppo.com", "adx.oppo.com", "ad.vivo.com.cn",
-        "ad.meizu.com", "tongji.meizu.com", "ad.iqiyi.com",
-        "ads.iqiyi.com", "cm.iqiyi.com", "ad.video.qq.com",
-        "ads.video.qq.com", "ad.youku.com", "ads.youku.com",
-        "cm.youku.com", "ad.mgtv.com", "cm.bilibili.com",
-        "data.bilibili.com", "ad.sohu.com", "ad.163.com",
-        "ads.163.com", "g.163.com", "analytics.163.com",
-        "ad.360.cn", "ads.360.cn", "lianmeng.360.cn",
-        "ad.sogou.com", "ads.sogou.com", "fair.sogou.com",
-        "ad.ifeng.com", "stad.ifeng.com", "mediav.com",
-        "adsame.com", "madhouse.cn", "madhouse.com",
-        "domob.cn", "adwo.com", "youmi.net",
-        "youmimobile.com", "adsmogo.com", "adchina.com",
-        "adview.cn", "adview.com", "adsview.com",
-        "admaster.com.cn", "admaster.com", "miaozhen.com",
-        "ipinyou.com", "adups.com", "adways.com"
-    )
+
+    const val STANDARD_ASSET = "blocklist_standard.txt"
+    const val STRICT_ASSET = "blocklist_strict.txt"
 
     /**
-     * Extra hosts blocked only at the STRICT tracking-protection
-     * level (v0.92.0): browser-fingerprinting services,
-     * cryptomining pools/scripts and a second tier of analytics /
-     * session-replay collectors. Same list discipline as the base
-     * list — dedicated-purpose domains only, never a domain that
-     * also serves normal content. Kept separate so STANDARD stays
-     * exactly the pre-v0.92.0 behaviour and the level choice has a
-     * real, countable difference on the WebView side (on the Gecko
-     * side the difference is the kernel's own STRICT category set).
-     *
-     * v0.94.0 false-positive review: matching is by host suffix,
-     * so listing a parent domain also blocks every subdomain —
-     * including the vendor's own customer app where that lives on
-     * a subdomain (app.*, dash.*) or on the apex itself. Parent
-     * domains of that shape were withdrawn even though their
-     * collection endpoints are real trackers (when in doubt, do
-     * not block): hotjar.com, logrocket.com, smartlook.com,
-     * mixpanel.com, amplitude.com, segment.com, pendo.io,
-     * woopra.com, chartbeat.com, parsely.com, statcounter.com,
-     * histats.com, clicky.com, heap.io, uxcam.com,
-     * quantummetric.com, gosquared.com. Where a dedicated
-     * collection subdomain was already listed it stays and is now
-     * the operative entry (static.hotjar.com, cdn.logrocket.io,
-     * rec.smartlook.com, getclicky.com). One pure duplicate was
-     * also dropped: api.segment.io was already covered by the
-     * base list's segment.io suffix, at every level.
+     * Hand-reviewed supplement hosts, merged into the STANDARD set
+     * at install time. Two sources, both carried over from the
+     * pre-v0.229.0 hand-kept lists (the old lists themselves are
+     * gone): the domestic ad/tracker subdomain picks (Baidu /
+     * Alibaba / Kuaishou / Xiaomi / Huawei / Oppo / iQiyi / Youku
+     * and friends) and the v0.92.0 strict picks the public lists
+     * do not cover (fingerprint.com, deviceandbrowserinfo.com,
+     * hashunited.com, static.hotjar.com, decibel.com). Every entry
+     * is a dedicated ad/tracker host; the build verified none of
+     * them is already covered by the public-list assets.
      */
-    val strictHostList: List<String> = listOf(
-        // Fingerprinting services (identification is their product;
-        // fraud-scoring and captcha domains are deliberately NOT
-        // here — blocking those breaks logins and checkouts).
-        "fingerprintjs.com", "fingerprint.com", "fpjs.io",
-        "deviceandbrowserinfo.com",
-        // In-browser cryptominers (script hosts from public miner
-        // blocklists; mining-pool user sites are not listed).
-        "coinhive.com", "authedmine.com", "coinimp.com",
-        "cryptoloot.pro", "crypto-loot.com", "minero.cc",
-        "coinnebula.com", "webmine.pro", "jsecoin.com",
-        "nerohut.com", "hashunited.com", "minemytraffic.com",
-        // Second-tier analytics / session replay / heatmaps:
-        // dedicated collection hosts only (see the review note
-        // above for the parent domains withdrawn in v0.94.0).
-        "static.hotjar.com", "cdn.logrocket.io",
-        "rec.smartlook.com", "sessioncam.com", "clicktale.net",
-        "contentsquare.net", "glassboxdigital.io", "decibel.com",
-        "getclicky.com"
+    val supplementHostList: List<String> = listOf(
+        "ad.360.cn", "ad.huawei.com", "ad.ifeng.com",
+        "ad.iqiyi.com", "ad.kuaishou.com", "ad.meizu.com",
+        "ad.mgtv.com", "ad.oppo.com", "ad.sogou.com",
+        "ad.video.qq.com", "ad.vivo.com.cn", "adapi.xiaomi.com",
+        "adimg.kuaishou.com", "ads.163.com", "ads.360.cn",
+        "ads.iqiyi.com", "ads.kuaishou.com", "ads.oppo.com",
+        "ads.sogou.com", "ads.video.qq.com", "ads.youku.com",
+        "adsview.com", "adx.baidu.com", "adx.oppo.com",
+        "atanx.alimama.com", "cm.bilibili.com", "cm.iqiyi.com",
+        "cm.youku.com", "decibel.com", "deviceandbrowserinfo.com",
+        "fingerprint.com", "hashunited.com", "madhouse.com",
+        "metrics.data.huawei.com", "miads.com", "mmstat.com",
+        "stad.ifeng.com", "static.hotjar.com", "tanx.com",
+        "youmimobile.com"
     )
 
-    private val blockedHosts: Set<String> = blockedHostList.toSet()
-    private val strictHosts: Set<String> = strictHostList.toSet()
+    private val supplementHosts: Set<String> = supplementHostList.toSet()
 
-    /** How many hosts the built-in list carries (read by the settings page). */
+    @Volatile
+    private var standardHosts: Set<String> = supplementHosts
+
+    @Volatile
+    private var strictHosts: Set<String> = emptySet()
+
+    @Volatile
+    private var listsLoaded = false
+
+    @Volatile
+    private var loadRunning = false
+
+    private val loadExecutor = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "tuxun-blocklist-load").apply { isDaemon = true }
+    }
+
+    /** Hosts blocked at the STANDARD level (read by the settings page). */
     val blockedHostCount: Int
-        get() = blockedHosts.size
+        get() = standardHosts.size
 
-    /** How many extra hosts the STRICT level adds (v0.92.0). */
+    /** Extra hosts the STRICT level adds on top of STANDARD. */
     val strictHostCount: Int
         get() = strictHosts.size
 
+    /** True once the shipped list assets have been parsed in. */
+    val listsReady: Boolean
+        get() = listsLoaded
+
     /**
-     * Blocked when [url]'s host is a listed domain or a subdomain of
-     * one. Lookup walks the host's own suffixes (at most a handful of
-     * labels) against the set, so it stays O(1)-ish per request no
-     * matter how large the list grows — it never scans the list.
-     * With [strict] the strict list is consulted as well.
+     * Kicks off the one-time background parse of the shipped list
+     * assets. Idempotent and non-blocking; a failed parse leaves
+     * the supplement-only fallback in place and lets a later call
+     * retry.
+     */
+    fun ensureLoaded(context: Context) {
+        if (listsLoaded || loadRunning) return
+        synchronized(this) {
+            if (listsLoaded || loadRunning) return
+            loadRunning = true
+        }
+        val appContext = context.applicationContext
+        loadExecutor.execute {
+            try {
+                val standard = appContext.assets.open(STANDARD_ASSET)
+                    .bufferedReader(Charsets.UTF_8).use { it.readLines() }
+                val strict = appContext.assets.open(STRICT_ASSET)
+                    .bufferedReader(Charsets.UTF_8).use { it.readLines() }
+                installSets(standard, strict)
+            } catch (failure: Exception) {
+                synchronized(this) { loadRunning = false }
+            }
+        }
+    }
+
+    /**
+     * Parses raw list lines into the live lookup sets (the STANDARD
+     * set gains the supplement on top of the asset lines). Split
+     * out from [ensureLoaded] so unit tests can install the shipped
+     * assets — or synthetic sets — without an Android context.
+     */
+    internal fun installSets(
+        standardLines: Collection<String>,
+        strictLines: Collection<String>
+    ) {
+        val standard = HashSet<String>(
+            standardLines.size + supplementHosts.size
+        )
+        for (line in standardLines) {
+            val host = line.trim()
+            if (host.isNotEmpty()) standard.add(host)
+        }
+        standard.addAll(supplementHosts)
+        val strict = HashSet<String>(strictLines.size)
+        for (line in strictLines) {
+            val host = line.trim()
+            if (host.isNotEmpty()) strict.add(host)
+        }
+        standardHosts = standard
+        strictHosts = strict
+        listsLoaded = true
+    }
+
+    /**
+     * Blocked when [url]'s host is a listed domain or a subdomain
+     * of one. With [strict] the STRICT extra list is consulted as
+     * well.
      */
     fun isAdRequest(url: String, strict: Boolean = false): Boolean =
         isBlockedHost(hostOf(url), strict)
@@ -216,13 +183,22 @@ object AdBlocker {
      * trim is the v0.130.0 evasion fix: "ads.example.com." must not
      * slip past the list).
      */
-    fun isBlockedHost(host: String?, strict: Boolean = false): Boolean {
+    fun isBlockedHost(host: String?, strict: Boolean = false): Boolean =
+        isBlockedIn(host, standardHosts, strictHosts, strict)
+
+    /** The suffix walk itself, over explicit sets for unit tests. */
+    internal fun isBlockedIn(
+        host: String?,
+        standard: Set<String>,
+        strictExtra: Set<String>,
+        strict: Boolean
+    ): Boolean {
         val normalized = host?.lowercase()?.trimEnd('.') ?: return false
         if (normalized.isEmpty()) return false
         var candidate = normalized
         while (true) {
-            if (candidate in blockedHosts) return true
-            if (strict && candidate in strictHosts) return true
+            if (candidate in standard) return true
+            if (strict && candidate in strictExtra) return true
             val dot = candidate.indexOf('.')
             if (dot < 0) return false
             candidate = candidate.substring(dot + 1)
