@@ -111,15 +111,29 @@ object GeckoHolder {
      * page calls it again whenever a choice changes; a runtime
      * that does not exist yet picks the values up in [ensure].
      *
-     * All three are real GeckoView 132 APIs, verified against the
-     * AAR with javap: ContentBlocking.setAntiTracking takes the
+     * All of these are real GeckoView 132 APIs, verified against
+     * the AAR with javap: ContentBlocking.setAntiTracking takes the
      * DEFAULT (46) / STRICT (766) anti-tracking category sets —
-     * STRICT adds content trackers, cryptominers, fingerprinters,
-     * social-tracking protection and email trackers — and
-     * GeckoRuntimeSettings carries setGlobalPrivacyControl and
-     * setFingerprintingProtection. There is deliberately no DNT
-     * or WebRTC line here: GeckoView 132 exposes neither (also
-     * verified), so Gecko tabs cannot honour those two switches.
+     * STRICT adds content trackers, cryptominers, fingerprinters
+     * and email trackers — and GeckoRuntimeSettings carries
+     * setGlobalPrivacyControl and setFingerprintingProtection.
+     * There is deliberately no DNT or WebRTC line here: GeckoView
+     * 132 exposes neither (also verified), so Gecko tabs cannot
+     * honour those two switches.
+     *
+     * v0.228.0 additions, same javap verification round
+     * (ContentBlocking.Settings method table read off the pinned
+     * AAR): setEnhancedTrackingProtectionLevel (EtpLevel
+     * DEFAULT=1 / STRICT=2) is now set alongside the category set
+     * so the runtime's overall ETP posture matches the category
+     * choice instead of staying at the engine default;
+     * setStrictSocialTrackingProtection follows the strict flag
+     * (the STRICT category set deliberately excludes the STP bit,
+     * this is the separate switch for it); and query-parameter
+     * stripping is enabled at both levels, normal and private —
+     * the engine's own strip/allow lists decide which parameters
+     * go (fbclid, gclid, msclkid and friends), the same trade-off
+     * Firefox ships as part of ETP.
      */
     fun applyPrivacySettings(context: Context) {
         val rt = runtime ?: return
@@ -136,6 +150,17 @@ object GeckoHolder {
                     ContentBlocking.AntiTracking.DEFAULT
                 }
             )
+            rt.settings.contentBlocking.setEnhancedTrackingProtectionLevel(
+                if (strict) {
+                    ContentBlocking.EtpLevel.STRICT
+                } else {
+                    ContentBlocking.EtpLevel.DEFAULT
+                }
+            )
+            rt.settings.contentBlocking.setStrictSocialTrackingProtection(strict)
+            rt.settings.contentBlocking.setQueryParameterStrippingEnabled(true)
+            rt.settings.contentBlocking
+                .setQueryParameterStrippingPrivateBrowsingEnabled(true)
             rt.settings.setFingerprintingProtection(strict)
             rt.settings.setGlobalPrivacyControl(gpc)
         } catch (t: Throwable) {
