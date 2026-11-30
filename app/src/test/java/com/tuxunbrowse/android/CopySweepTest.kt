@@ -1,5 +1,6 @@
 package com.tuxunbrowse.android
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -68,5 +69,30 @@ class CopySweepTest {
                 src.contains(b)
             )
         }
+    }
+
+    /**
+     * Third copy sweep (v0.280.0): the address pill is the
+     * same control in every shell, so its placeholder is one
+     * shared wording. The fingerprint shell and the
+     * fingerprint home field both read "搜索或输入网址"; the
+     * normal shell's pill alone carried the reversed word
+     * order "输入网址或搜索". Aligned to the shared form.
+     */
+    @Test
+    fun addressPillPlaceholderIsOneSharedWording() {
+        val src = browserAppSource()
+        assertEquals(
+            "both shells' address pills share one placeholder",
+            2, src.split("placeholder = \"搜索或输入网址\"").size - 1
+        )
+        assertTrue(
+            "fingerprint home field uses the shared wording",
+            src.contains("placeholder = { Text(\"搜索或输入网址\") }")
+        )
+        assertFalse(
+            "reversed word order returned",
+            src.contains("输入网址或搜索")
+        )
     }
 }

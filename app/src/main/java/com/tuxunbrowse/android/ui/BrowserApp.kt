@@ -9016,7 +9016,7 @@ private fun BrowserScreen(
                     modifier = Modifier
                         .weight(1f)
                         .onFocusChanged { addressFocused = it.isFocused },
-                    placeholder = "输入网址或搜索",
+                    placeholder = "搜索或输入网址",
                     leadingIcon = {
                         // Tapping the status icon opens the
                         // site-info sheet (for the home page it
