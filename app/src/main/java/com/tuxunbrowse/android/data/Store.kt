@@ -1705,15 +1705,7 @@ class Store(private val context: Context) {
         }
         val arr = JSONArray()
         for (item in current + entry) {
-            arr.put(
-                JSONObject()
-                    .put("r", item.regionId)
-                    .put("d", item.deviceId)
-                    .put("t", item.timezoneId)
-                    .put("l", item.language)
-                    .put("label", item.label)
-                    .put("s", item.seed)
-            )
+            arr.put(item.toJson())
         }
         prefs.edit().putString(KEY_FP_CUSTOM, arr.toString()).apply()
         return true
@@ -1728,15 +1720,7 @@ class Store(private val context: Context) {
         }
         val arr = JSONArray()
         for (item in kept) {
-            arr.put(
-                JSONObject()
-                    .put("r", item.regionId)
-                    .put("d", item.deviceId)
-                    .put("t", item.timezoneId)
-                    .put("l", item.language)
-                    .put("label", item.label)
-                    .put("s", item.seed)
-            )
+            arr.put(item.toJson())
         }
         prefs.edit().putString(KEY_FP_CUSTOM, arr.toString()).apply()
     }

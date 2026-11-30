@@ -35,6 +35,11 @@ import java.io.File
  *    property, and two toolbar-spec constants that restated
  *    in numbers what their KDoc already says in prose and
  *    what InsetsOwnershipTest enforces by counting).
+ * 5. The per-entry JSON shape of a saved fingerprint
+ *    combination has exactly one writer (the fourth sweep,
+ *    v0.278.0): the stored list and the export file used
+ *    to hand-write the same six puts in three places;
+ *    all of them now go through CustomFingerprint.toJson().
  */
 class CodeHealthTest {
 
@@ -126,6 +131,42 @@ class CodeHealthTest {
             "WebView remote debugging got enabled",
             !src.contains("setWebContentsDebuggingEnabled")
         )
+    }
+
+    @Test
+    fun customFingerprintJsonShapeHasOneWriter() {
+        val src = allMainSource()
+        assertEquals(
+            1, src.split(".put(\"r\", regionId)").size - 1
+        )
+        assertEquals(
+            1, src.split(".put(\"s\", seed)").size - 1
+        )
+        assertTrue(
+            src.contains("fun toJson(): org.json.JSONObject")
+        )
+        // Both former hand-written copies now delegate.
+        assertEquals(
+            3, src.split("arr.put(item.toJson())").size - 1
+        )
+    }
+
+    @Test
+    fun customFingerprintToJsonWritesTheSixKeys() {
+        val entry = com.tuxunbrowse.android.engine
+            .CustomFingerprint(
+                regionId = "jp", deviceId = "pixel8",
+                timezoneId = "Asia/Tokyo", language = "ja-JP",
+                label = "work", seed = 7
+            )
+        val obj = entry.toJson()
+        assertEquals(6, obj.length())
+        assertEquals("jp", obj.getString("r"))
+        assertEquals("pixel8", obj.getString("d"))
+        assertEquals("Asia/Tokyo", obj.getString("t"))
+        assertEquals("ja-JP", obj.getString("l"))
+        assertEquals("work", obj.getString("label"))
+        assertEquals(7, obj.getInt("s"))
     }
 
     @Test

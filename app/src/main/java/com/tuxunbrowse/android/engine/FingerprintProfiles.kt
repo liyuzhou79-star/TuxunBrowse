@@ -256,6 +256,22 @@ data class CustomFingerprint(
             timezoneId == other.timezoneId &&
             language == other.language &&
             seed == other.seed
+
+    /**
+     * The one JSON shape of a saved combination (v0.278.0
+     * code-health sweep): the stored list and the export
+     * file both write entries through here, so the six
+     * keys below are the whole per-entry format and the
+     * two writers can never drift apart.
+     */
+    fun toJson(): org.json.JSONObject =
+        org.json.JSONObject()
+            .put("r", regionId)
+            .put("d", deviceId)
+            .put("t", timezoneId)
+            .put("l", language)
+            .put("label", label)
+            .put("s", seed)
 }
 
 object FingerprintProfiles {
@@ -1054,15 +1070,7 @@ object FingerprintProfiles {
     ): String {
         val arr = org.json.JSONArray()
         for (item in entries) {
-            arr.put(
-                org.json.JSONObject()
-                    .put("r", item.regionId)
-                    .put("d", item.deviceId)
-                    .put("t", item.timezoneId)
-                    .put("l", item.language)
-                    .put("label", item.label)
-                    .put("s", item.seed)
-            )
+            arr.put(item.toJson())
         }
         return org.json.JSONObject()
             .put("app", "TuxunBrowse")
