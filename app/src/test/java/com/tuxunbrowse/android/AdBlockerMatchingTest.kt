@@ -62,8 +62,11 @@ class AdBlockerMatchingTest {
 
     @Test
     fun listedNameUnderAttackerDomainIsNotBlocked() {
-        assertFalse(AdBlocker.isAdRequest("https://doubleclick.net.evil.com/"))
-        assertFalse(AdBlocker.isAdRequest("https://ads.doubleclick.net.evil.com/x"))
+        // The attacker domain uses the reserved .example TLD: the
+        // literal evil.com is itself carried by an upstream list,
+        // so it can no longer play the neutral-domain role here.
+        assertFalse(AdBlocker.isAdRequest("https://doubleclick.net.evil.example/"))
+        assertFalse(AdBlocker.isAdRequest("https://ads.doubleclick.net.evil.example/x"))
     }
 
     @Test
@@ -81,9 +84,9 @@ class AdBlockerMatchingTest {
 
     @Test
     fun listedNameInUserinfoDoesNotBlockRealHost() {
-        // The host here is evil.com; doubleclick.net is only the
+        // The host here is evil.example; doubleclick.net is only the
         // userinfo segment and must not trigger a block.
-        assertFalse(AdBlocker.isAdRequest("https://doubleclick.net@evil.com/"))
+        assertFalse(AdBlocker.isAdRequest("https://doubleclick.net@evil.example/"))
     }
 
     @Test
@@ -130,7 +133,7 @@ class AdBlockerMatchingTest {
         assertTrue(AdBlocker.isBlockedHost("ads.doubleclick.net"))
         assertTrue(AdBlocker.isBlockedHost("a.b.doubleclick.net"))
         assertFalse(AdBlocker.isBlockedHost("notdoubleclick.net"))
-        assertFalse(AdBlocker.isBlockedHost("doubleclick.net.evil.com"))
+        assertFalse(AdBlocker.isBlockedHost("doubleclick.net.evil.example"))
         assertFalse(AdBlocker.isBlockedHost("example.com"))
     }
 
@@ -184,7 +187,7 @@ class AdBlockerMatchingTest {
         assertTrue(blockedIn("ads.doubleclick.net"))
         assertTrue(blockedIn("a.b.doubleclick.net"))
         assertFalse(blockedIn("notdoubleclick.net"))
-        assertFalse(blockedIn("doubleclick.net.evil.com"))
+        assertFalse(blockedIn("doubleclick.net.evil.example"))
         assertFalse(blockedIn("example.com"))
         assertFalse(blockedIn(null))
         assertFalse(blockedIn(""))
@@ -207,7 +210,7 @@ class AdBlockerMatchingTest {
         // Strict keeps the standard list and its boundaries.
         assertTrue(blockedIn("ads.doubleclick.net", strict = true))
         assertFalse(blockedIn("notcoinhive.com", strict = true))
-        assertFalse(blockedIn("coinhive.com.evil.com", strict = true))
+        assertFalse(blockedIn("coinhive.com.evil.example", strict = true))
         // The v0.94.0 shape: a withdrawn vendor parent stays
         // reachable even at strict level when only a dedicated
         // subdomain is listed.

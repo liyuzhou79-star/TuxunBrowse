@@ -102,10 +102,14 @@ class BlocklistAssetTest {
     }
 
     @Test
-    fun supplementIsDisjointFromTheAssets() {
-        // The supplement only earns its place if the public lists
-        // do not already cover it; a covered entry would be dead
-        // weight (and a sign the conversion drifted).
+    fun supplementIsDisjointFromTheStandardAsset() {
+        // The supplement merges into the STANDARD set, so it only
+        // earns its place if the standard asset does not already
+        // cover it; a covered entry would be dead weight (and a
+        // sign the conversion drifted). Coverage by the STRICT
+        // asset does not count against it — three entries
+        // (tanx.com, mmstat.com, atanx.alimama.com) are also named
+        // by EasyList and simply end up covered at both levels.
         assertEquals(40, AdBlocker.supplementHostList.size)
         assertEquals(
             AdBlocker.supplementHostList.size,
@@ -113,9 +117,9 @@ class BlocklistAssetTest {
         )
         for (host in AdBlocker.supplementHostList) {
             assertFalse(
-                "supplement host already covered by assets: $host",
+                "supplement host already covered by standard asset: $host",
                 AdBlocker.isBlockedIn(
-                    host, standardSet, strictSet, strict = true
+                    host, standardSet, strictSet, strict = false
                 )
             )
             assertTrue(

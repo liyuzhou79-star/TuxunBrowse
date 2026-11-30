@@ -58,7 +58,9 @@ object AdBlocker {
      * do not cover (fingerprint.com, deviceandbrowserinfo.com,
      * hashunited.com, static.hotjar.com, decibel.com). Every entry
      * is a dedicated ad/tracker host; the build verified none of
-     * them is already covered by the public-list assets.
+     * them is already covered by the standard-level assets (three
+     * also appear in the strict extra list, where the supplement
+     * simply covers them a second time).
      */
     val supplementHostList: List<String> = listOf(
         "ad.360.cn", "ad.huawei.com", "ad.ifeng.com",
