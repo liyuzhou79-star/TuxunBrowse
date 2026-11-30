@@ -18595,6 +18595,50 @@ private fun FingerprintHome(
                     view.evaluateJavascript(probe, null)
                 }
             }
+
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: android.webkit.RenderProcessGoneDetail
+            ): Boolean {
+                // The renderer is one process shared by every
+                // WebView in the app, so when the system kills it
+                // mid-run this client is asked too — and the
+                // platform default (returning false) ends the
+                // whole app process, tab-level recovery or not
+                // (v0.252.0 death-recovery rescan: the tab client
+                // has returned true since its in-place rebuild
+                // was wired, but this probe view never had the
+                // override, so a self-check run was a window in
+                // which a renderer death took the entire app
+                // down instead of recovering). Handle it like
+                // the watchdog below: the report can never arrive
+                // now, so settle the run with an honest row
+                // instead of leaving the card spinning. Posted,
+                // not inline, like the tab rebuild path — the
+                // cleanup runs once this callback has returned.
+                android.os.Handler(
+                    android.os.Looper.getMainLooper()
+                ).post {
+                    if (selfCheckRunning && checkWebView === view) {
+                        selfCheckRows = listOf(
+                            Triple(
+                                "自查", "na",
+                                "自查时页面进程被系统结束，请重试"
+                            )
+                        )
+                        selfCheckRunning = false
+                        checkStarted = false
+                        try {
+                            view.destroy()
+                        } catch (t: Throwable) {
+                            // Already gone; the reset above is
+                            // the point.
+                        }
+                        checkWebView = null
+                    }
+                }
+                return true
+            }
         }
         checkStarted = false
         checkWebView = wv

@@ -3098,6 +3098,40 @@ class BrowserTab(
                         return true
                     }
 
+                    override fun onRenderProcessGone(
+                        cv: WebView,
+                        detail: RenderProcessGoneDetail
+                    ): Boolean {
+                        // The shared-renderer rule (v0.252.0
+                        // death-recovery rescan): this child rides
+                        // the same single renderer process as every
+                        // WebView in the app, so an unhandled death
+                        // here — the platform default — would end
+                        // the whole app process even though the
+                        // opener's own client recovers its tab.
+                        // The child is transient: drop it and let
+                        // the opener's recovery proceed. Cleanup
+                        // is posted, like forward() above. (The
+                        // create-window gate is closed today, so
+                        // this is the guard the handler will need
+                        // the day it opens.)
+                        if (popupChild === child) {
+                            popupChild = null
+                            removePopupChildScriptHandler()
+                        }
+                        android.os.Handler(
+                            android.os.Looper.getMainLooper()
+                        ).post {
+                            try {
+                                child.destroy()
+                            } catch (t: Throwable) {
+                                // Already gone; nothing to clean
+                                // up.
+                            }
+                        }
+                        return true
+                    }
+
                     override fun onPageStarted(
                         cv: WebView,
                         startedUrl: String?,
