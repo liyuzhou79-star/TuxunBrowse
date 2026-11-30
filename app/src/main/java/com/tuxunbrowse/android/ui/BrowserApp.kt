@@ -18468,6 +18468,18 @@ private fun FingerprintHome(
                 title = { Text("选一个新的设备指纹") },
                 text = {
                     Column(
+                        // Capped and scrollable (v0.238.0
+                        // accessibility rescan): the three
+                        // candidate cards measure about 415 dp at
+                        // a 1.3 font scale, and this dialog's text
+                        // slot did not scroll — on a short window
+                        // (landscape, split screen) the third card
+                        // and the cancel button were clipped with
+                        // no way to reach them. Same cap as the
+                        // proxy dialog below.
+                        modifier = Modifier
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState()),
                         verticalArrangement =
                             Arrangement.spacedBy(8.dp)
                     ) {
@@ -18712,7 +18724,16 @@ private fun FingerprintHome(
                                                 connection = value
                                             )
                                         }
-                                    )
+                                    ),
+                                // Named for TalkBack (v0.238.0
+                                // accessibility rescan): every other
+                                // Switch in the app carries its row's
+                                // name as its contentDescription —
+                                // a bare Switch announces only its
+                                // on/off state, never which of the
+                                // fourteen protections it toggles.
+                                modifier = Modifier.semantics {
+                                    contentDescription = row.first
                                 }
                             )
                         }
@@ -19161,7 +19182,15 @@ private fun FingerprintHome(
                         )
                         Switch(
                             checked = enabled,
-                            onCheckedChange = { enabled = it }
+                            onCheckedChange = { enabled = it },
+                            // Named for TalkBack (v0.238.0
+                            // accessibility rescan): the row's
+                            // label is a separate node, so the
+                            // Switch carries the name itself, like
+                            // every other switch in the app.
+                            modifier = Modifier.semantics {
+                                contentDescription = "启用代理"
+                            }
                         )
                     }
                     Text(
