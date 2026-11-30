@@ -13197,6 +13197,28 @@ fun downloadDeleteDialogText(title: String, status: Int): String =
                 "未完成的文件会被删掉，没法恢复。"
     }
 
+/**
+ * Status line for a live Gecko download that is registered but
+ * whose copy has not started yet (v0.245.0 download audit). Gecko
+ * copies run one at a time on a single-threaded executor, so a
+ * later download waits its turn with zero bytes copied — the row
+ * used to render exactly like a running download (a progress bar
+ * stuck at 0). Returns null once the copy has started, so the
+ * caller falls through to the normal progress rendering; a queued
+ * row shows this line instead of any progress bar (a 0% bar says
+ * nothing, an indeterminate bar would pretend it is moving).
+ * DownloadManager rows never pass through here — the system
+ * downloader has its own pending state and wording.
+ */
+fun geckoQueuedStatusText(started: Boolean, totalBytes: Long): String? {
+    if (started) return null
+    return if (totalBytes > 0) {
+        "排队中 · 共 ${formatStorageSize(totalBytes)}"
+    } else {
+        "排队中"
+    }
+}
+
 /** Plain-language text for a failed download's reason code. */
 private fun downloadFailedReasonText(reason: Int): String = when (reason) {
     android.app.DownloadManager.ERROR_UNKNOWN -> "未知错误"
@@ -14405,7 +14427,8 @@ private fun DownloadsScreen(
                             style = MaterialTheme.typography.titleMedium
                         )
                         Text(
-                            "火狐标签正在下载的文件，进度实时更新；" +
+                            "火狐标签下载的文件，进度实时更新；" +
+                                "标了「排队中」的是在等前面的下载完成，轮到后会自动开始；" +
                                 "点右侧按钮可以取消，取消后未完成的文件会被删掉。",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -14426,7 +14449,19 @@ private fun DownloadsScreen(
                         },
                         supportingContent = {
                             Column {
-                                if (progress.totalBytes > 0) {
+                                val queuedText = geckoQueuedStatusText(
+                                    progress.started, progress.totalBytes
+                                )
+                                if (queuedText != null) {
+                                    // Registered but not copying yet
+                                    // (v0.245.0): copies run one at a
+                                    // time, so this one is waiting
+                                    // behind an earlier download. Say
+                                    // so, with no progress bar — the
+                                    // byte counts below would read
+                                    // as a stalled download instead.
+                                    Text(queuedText)
+                                } else if (progress.totalBytes > 0) {
                                     val percent = (
                                         progress.downloadedBytes * 100 /
                                             progress.totalBytes

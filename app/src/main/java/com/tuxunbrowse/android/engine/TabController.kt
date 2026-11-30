@@ -4400,7 +4400,16 @@ data class GeckoDownloadProgress(
     val sourceUrl: String,
     /** Content-Length of the response, or -1 when the server sent none. */
     val totalBytes: Long,
-    val downloadedBytes: Long
+    val downloadedBytes: Long,
+    /**
+     * Whether the single-threaded copy executor has actually picked
+     * this download up (v0.245.0). Copies run one at a time, so a
+     * registered entry can sit queued behind an earlier download
+     * with zero bytes copied; until [GeckoDownloadTracker.markStarted]
+     * flips this bit the downloads screen must call it queued, not
+     * downloading — the entry alone does not mean a copy is running.
+     */
+    val started: Boolean = false
 )
 
 /**
@@ -4408,8 +4417,12 @@ data class GeckoDownloadProgress(
  * downloads keep living in the persisted [GeckoDownloadRecord] list
  * exactly as before; this registry only covers the copy while it is
  * running, so the downloads screen can show progress and offer a
- * cancel button. It is in-memory only: if the process dies mid-copy
- * the entry simply vanishes with it (the partial file is a pending
+ * cancel button. Entries are registered before their copy starts
+ * and copies run one at a time on a single-threaded executor, so
+ * an entry can be queued rather than copying; the entry's
+ * [GeckoDownloadProgress.started] bit says which (v0.245.0).
+ * It is in-memory only: if the process dies mid-copy the entry
+ * simply vanishes with it (the partial file is a pending
  * MediaStore entry the system cleans up, or an app-folder file the
  * next successful download overwrites by name-clash rules — no
  * zombie record is ever persisted). Cancellation is cooperative:
@@ -4442,6 +4455,20 @@ object GeckoDownloadTracker {
             GeckoDownloadProgress(id, fileName, sourceUrl, totalBytes, 0L)
         )
         return id
+    }
+
+    /**
+     * Mark a registered download as actually copying (v0.245.0).
+     * Called as the first statement of the executor task body, so
+     * the bit flips at the moment the single-threaded executor
+     * picks the task up — never at registration time, which would
+     * dress a queued entry up as a running copy again.
+     */
+    fun markStarted(id: Long) {
+        val idx = active.indexOfFirst { it.id == id }
+        if (idx >= 0 && !active[idx].started) {
+            active[idx] = active[idx].copy(started = true)
+        }
     }
 
     fun updateProgress(id: Long, downloadedBytes: Long) {
@@ -4551,6 +4578,11 @@ fun saveGeckoDownload(
     Toast.makeText(context, "开始下载：$fileName", Toast.LENGTH_LONG).show()
     try {
         geckoDownloadExecutor.execute {
+        // The executor has really picked this task up (v0.245.0):
+        // only now may the downloads screen call it downloading —
+        // while it sat in the queue behind an earlier copy it was
+        // registered with the tracker but not started.
+        GeckoDownloadTracker.markStarted(downloadId)
         var ok = false
         var wasCancelled = false
         // The name the file actually lands under. MediaStore never
