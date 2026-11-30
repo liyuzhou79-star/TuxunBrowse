@@ -1504,44 +1504,53 @@ class Store(private val context: Context) {
         id: Long,
         origin: com.tuxunbrowse.android.engine.DownloadOrigin
     ) {
-        val next = com.tuxunbrowse.android.engine.DownloadOrigins
-            .cap(downloadOrigins() + (id to origin))
-        prefs.edit()
-            .putString(
-                KEY_DOWNLOAD_ORIGINS,
-                com.tuxunbrowse.android.engine.DownloadOrigins
-                    .encode(next)
-            )
-            .apply()
+        // Read-modify-write under the class lock (v0.275.0): the
+        // prune/remove writers below run on the downloads screen's
+        // IO dispatcher while this one runs on the main thread.
+        synchronized(downloadTablesLock) {
+            val next = com.tuxunbrowse.android.engine.DownloadOrigins
+                .cap(downloadOrigins() + (id to origin))
+            prefs.edit()
+                .putString(
+                    KEY_DOWNLOAD_ORIGINS,
+                    com.tuxunbrowse.android.engine.DownloadOrigins
+                        .encode(next)
+                )
+                .apply()
+        }
     }
 
     fun removeDownloadOrigins(ids: Collection<Long>) {
         if (ids.isEmpty()) return
-        val current = downloadOrigins()
-        val next = current.filterKeys { it !in ids }
-        if (next.size == current.size) return
-        prefs.edit()
-            .putString(
-                KEY_DOWNLOAD_ORIGINS,
-                com.tuxunbrowse.android.engine.DownloadOrigins
-                    .encode(next)
-            )
-            .apply()
+        synchronized(downloadTablesLock) {
+            val current = downloadOrigins()
+            val next = current.filterKeys { it !in ids }
+            if (next.size == current.size) return
+            prefs.edit()
+                .putString(
+                    KEY_DOWNLOAD_ORIGINS,
+                    com.tuxunbrowse.android.engine.DownloadOrigins
+                        .encode(next)
+                )
+                .apply()
+        }
     }
 
     /** Forget origins whose records the system no longer lists. */
     fun pruneDownloadOrigins(liveIds: Set<Long>) {
-        val current = downloadOrigins()
-        val next = com.tuxunbrowse.android.engine.DownloadOrigins
-            .prune(current, liveIds)
-        if (next.size == current.size) return
-        prefs.edit()
-            .putString(
-                KEY_DOWNLOAD_ORIGINS,
-                com.tuxunbrowse.android.engine.DownloadOrigins
-                    .encode(next)
-            )
-            .apply()
+        synchronized(downloadTablesLock) {
+            val current = downloadOrigins()
+            val next = com.tuxunbrowse.android.engine.DownloadOrigins
+                .prune(current, liveIds)
+            if (next.size == current.size) return
+            prefs.edit()
+                .putString(
+                    KEY_DOWNLOAD_ORIGINS,
+                    com.tuxunbrowse.android.engine.DownloadOrigins
+                        .encode(next)
+                )
+                .apply()
+        }
     }
 
     /**
@@ -2094,14 +2103,21 @@ class Store(private val context: Context) {
 
     /** Newest first; past the cap the oldest records fall off. */
     fun addGeckoDownload(record: GeckoDownloadRecord) {
-        val list = loadGeckoDownloads()
-        list.add(0, record)
-        saveGeckoDownloads(list.take(MAX_GECKO_DOWNLOAD_RECORDS))
+        // Read-modify-write under the class lock (v0.275.0): this
+        // writer runs on the download copy executor, the remover
+        // below on the downloads screen's IO dispatcher.
+        synchronized(downloadTablesLock) {
+            val list = loadGeckoDownloads()
+            list.add(0, record)
+            saveGeckoDownloads(list.take(MAX_GECKO_DOWNLOAD_RECORDS))
+        }
     }
 
     fun removeGeckoDownload(record: GeckoDownloadRecord) {
-        val list = loadGeckoDownloads()
-        if (list.remove(record)) saveGeckoDownloads(list)
+        synchronized(downloadTablesLock) {
+            val list = loadGeckoDownloads()
+            if (list.remove(record)) saveGeckoDownloads(list)
+        }
     }
 
     fun saveTabs(list: List<SavedTab>, activeIndex: Int) {
@@ -2204,6 +2220,32 @@ class Store(private val context: Context) {
         private const val KEY_WV_INCOGNITO_DIRTY = "wv_incognito_dirty"
         private const val BLOCKED_FLUSH_EVERY = 20
         private const val BLOCKED_FLUSH_MS = 5_000L
+
+        /**
+         * Class-level lock for the two stored tables whose
+         * read-modify-write cycles run on more than one thread
+         * (v0.275.0 concurrency audit). The Gecko download records
+         * are added from the download copy executor and removed
+         * from the downloads screen's IO dispatcher; the download
+         * origins are recorded on the main thread and pruned /
+         * removed on that same IO dispatcher. Each side loads the
+         * whole table, changes its copy and saves it back, so two
+         * overlapping cycles silently lose one side's change (a
+         * deleted record resurrecting, a finished download's
+         * record or a fresh origin being dropped). The lock must
+         * live on the class, not the instance: the writers reach
+         * these tables through several Store instances (the shell's
+         * store, the downloads screen's own store, ad-hoc
+         * Store(context) instances and the tab controller's
+         * Store(appContext)), and an instance lock would leave
+         * those writers mutually invisible — unlike the blocked
+         * counter in this class, whose writers all share the one
+         * shell instance, so its instance lock suffices there.
+         * Every other stored table is written from the main thread
+         * only (verified writer by writer in the same audit) and
+         * deliberately stays outside this lock.
+         */
+        private val downloadTablesLock = Any()
     }
 }
 
