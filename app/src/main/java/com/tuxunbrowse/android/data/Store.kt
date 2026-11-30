@@ -2793,10 +2793,10 @@ fun bookmarksToHtml(list: List<Bookmark>): String {
  */
 fun bookmarksFromJson(raw: String): Pair<List<Bookmark>, Int> {
     val trimmed = raw.trim()
-    if (trimmed.isEmpty()) return emptyList() to 0
+    if (trimmed.isEmpty()) return emptyList<Bookmark>() to 0
     // Depth guard first (v0.207.0): the platform JSON parser
     // is recursive and unbounded — see MAX_JSON_NESTING_DEPTH.
-    if (jsonNestingTooDeep(trimmed)) return emptyList() to 0
+    if (jsonNestingTooDeep(trimmed)) return emptyList<Bookmark>() to 0
     val arr = try {
         if (trimmed.startsWith("[")) {
             JSONArray(trimmed)
@@ -2804,7 +2804,7 @@ fun bookmarksFromJson(raw: String): Pair<List<Bookmark>, Int> {
             JSONObject(trimmed).optJSONArray("items") ?: JSONArray()
         }
     } catch (e: Exception) {
-        return emptyList() to 0
+        return emptyList<Bookmark>() to 0
     }
     var dropped = maxOf(0, arr.length() - MAX_IMPORT_ENTRIES)
     val count = minOf(arr.length(), MAX_IMPORT_ENTRIES)
