@@ -4220,12 +4220,24 @@ fun BrowserApp(
     // sounding after the user switched away, while the Gecko
     // twin went silent. Both calls are idempotent and null-safe
     // for tabs whose engine was never created.
-    LaunchedEffect(activeTabId) {
+    //
+    // Mode switches ride the same pass (v0.281.0): the pass is
+    // also keyed on fingerprintMode, and the resume half only
+    // applies while this group is the on-screen one. Entering
+    // fingerprint mode re-runs this pass with the group off
+    // screen, so the tab that was playing here is paused exactly
+    // as if the user had switched away from it; leaving the mode
+    // re-runs the pass on screen, which is also what resumes
+    // that tab again. Before this, a mode switch changed neither
+    // active id, neither pass re-ran, and the off-screen group's
+    // active tab kept its media and JS timers running until the
+    // host lifecycle's ON_PAUSE pass stopped them.
+    LaunchedEffect(activeTabId, fingerprintMode) {
         // Stamp the newly active tab as most recently used BEFORE
         // the sleep pass reads the stamps (v0.41.0).
         activeTab()?.noteUsed()
         tabs.forEach {
-            if (it.id == activeTabId) it.resumeEngine(true)
+            if (!fingerprintMode && it.id == activeTabId) it.resumeEngine(true)
             else it.pauseEngine()
         }
         // Engine sleep pass (v0.41.0): keyed on activeTabId, so it
@@ -4247,11 +4259,15 @@ fun BrowserApp(
     // active-state to apply here — but the WebView half of the
     // active-tab rule (pause the switched-away tab, resume the
     // visible one, v0.259.0) applies exactly as in the normal
-    // group.
-    LaunchedEffect(activeFpTabId) {
+    // group. The mode key and the on-screen guard are the twin
+    // of the normal pass's (v0.281.0): leaving fingerprint mode
+    // re-runs this pass with the group off screen, pausing its
+    // active tab along with the rest; entering the mode re-runs
+    // it on screen and resumes that tab.
+    LaunchedEffect(activeFpTabId, fingerprintMode) {
         activeFpTab()?.noteUsed()
         fpTabs.forEach {
-            if (it.id == activeFpTabId) it.resumeEngine(true)
+            if (fingerprintMode && it.id == activeFpTabId) it.resumeEngine(true)
             else it.pauseEngine()
         }
         enforceFpEngineSleepLimit()

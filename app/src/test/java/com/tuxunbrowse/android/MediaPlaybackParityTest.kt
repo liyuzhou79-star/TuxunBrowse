@@ -27,6 +27,15 @@ import java.io.File
  *    did nothing when the engine exposes no PiP API at all (the
  *    WebView case): the fallback toast now fires there too, so
  *    the button always answers.
+ * 4. Mode switches (v0.281.0): the two passes above are keyed on
+ *    the active ids only, and entering/leaving fingerprint mode
+ *    changes neither — so the group going off screen kept its
+ *    active tab's media and JS timers running until the host
+ *    lifecycle paused everything. Both passes now also key on
+ *    fingerprintMode and resume only while their group is the
+ *    on-screen one, so a mode switch runs the very same pass for
+ *    the off-screen group (and back), with no second mechanism
+ *    in the enter/exit functions themselves.
  */
 class MediaPlaybackParityTest {
 
@@ -94,18 +103,58 @@ class MediaPlaybackParityTest {
         val src = browserAppSource()
         assertTrue(
             src.contains(
-                "if (it.id == activeTabId) it.resumeEngine(true)"
+                "if (!fingerprintMode && it.id == activeTabId) " +
+                    "it.resumeEngine(true)"
             )
         )
         assertTrue(
             src.contains(
-                "if (it.id == activeFpTabId) it.resumeEngine(true)"
+                "if (fingerprintMode && it.id == activeFpTabId) " +
+                    "it.resumeEngine(true)"
             )
         )
         assertEquals(
             "both switch passes pause the non-visible tabs",
             2,
             src.split("else it.pauseEngine()").size - 1
+        )
+    }
+
+    @Test
+    fun modeSwitchRunsTheSamePassesForTheOffScreenGroup() {
+        val src = browserAppSource()
+        // The mode flag is a key of both passes, exactly once
+        // each: a mode switch re-runs them, and the on-screen
+        // guard in the resume condition (asserted above) turns
+        // the off-screen group's run into a full pause, the
+        // on-screen group's run into the resume path back.
+        assertEquals(
+            "normal pass must key on the mode flag",
+            1,
+            src.split("LaunchedEffect(activeTabId, fingerprintMode)")
+                .size - 1
+        )
+        assertEquals(
+            "fingerprint pass must key on the mode flag",
+            1,
+            src.split("LaunchedEffect(activeFpTabId, fingerprintMode)")
+                .size - 1
+        )
+        // No second pause mechanism hides in the mode entry/exit
+        // functions themselves: the span covering all three of
+        // them calls neither pause nor resume directly.
+        val enterStart = src.indexOf("fun enterFingerprintMode()")
+        val spanEnd = src.indexOf("fun applyFingerprintProfile(")
+        assertTrue("mode functions must exist", enterStart >= 0)
+        assertTrue("mode function span must be bounded", spanEnd > enterStart)
+        val modeSpan = src.substring(enterStart, spanEnd)
+        assertFalse(
+            "enter/exit must not pause engines directly",
+            modeSpan.contains("pauseEngine")
+        )
+        assertFalse(
+            "enter/exit must not resume engines directly",
+            modeSpan.contains("resumeEngine")
         )
     }
 
