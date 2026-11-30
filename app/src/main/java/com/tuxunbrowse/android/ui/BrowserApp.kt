@@ -18724,7 +18724,8 @@ private fun FingerprintHome(
                                                 connection = value
                                             )
                                         }
-                                    ),
+                                    )
+                                },
                                 // Named for TalkBack (v0.238.0
                                 // accessibility rescan): every other
                                 // Switch in the app carries its row's
