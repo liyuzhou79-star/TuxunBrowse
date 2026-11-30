@@ -272,13 +272,18 @@ enum class GeckoJsPromptKind { ALERT, CONFIRM, TEXT }
  * carries the realm wording); WebView supplies [host] and [realm]
  * separately and leaves [message] empty. [onlyPassword] is set when
  * the site already knows the user name (Gecko's ONLY_PASSWORD flag).
+ * [previousFailed] and [isProxy] carry Gecko's PREVIOUS_FAILED and
+ * PROXY flags (v0.263.0): the WebView callback reports neither, so
+ * both stay false on that side.
  */
 data class HttpAuthRequestInfo(
     val host: String,
     val realm: String,
     val message: String,
     val prefillUsername: String,
-    val onlyPassword: Boolean
+    val onlyPassword: Boolean,
+    val previousFailed: Boolean = false,
+    val isProxy: Boolean = false
 )
 
 /**
@@ -4263,6 +4268,90 @@ class BrowserTab(
                 return result
             }
 
+            override fun onBeforeUnloadPrompt(
+                s: GeckoSession,
+                prompt: PromptDelegate.BeforeUnloadPrompt
+            ): GeckoResult<PromptDelegate.PromptResponse> {
+                // The page asks to confirm before leaving
+                // (beforeunload). Until v0.263.0 this prompt type
+                // was never overridden, and the interface default
+                // returns null — verified against the pinned 132
+                // AAR end to end: PromptController answers a null
+                // result with sendSuccess(null), and the engine's
+                // PromptCollection.asyncBeforeUnloadCheck reads
+                // that as !!result?.allow == false, so the
+                // navigation was silently VETOED with no dialog at
+                // all: in a Firefox tab, a page with a beforeunload
+                // handler (webmail, editors, form pages) could
+                // never be left — links, the address bar and Back
+                // all just did nothing. The WebView side shows the
+                // platform's own leave-confirmation dialog for the
+                // same event. Now the app's existing confirm dialog
+                // answers here too: confirm leaves (ALLOW), cancel
+                // or dismissal stays (DENY) — and the dialog stage's
+                // busy answer (an immediate "no" while another
+                // dialog is up) also lands on the safe side, stay.
+                val result = GeckoResult<PromptDelegate.PromptResponse>()
+                onGeckoJsPrompt(
+                    GeckoJsPromptKind.CONFIRM,
+                    "这个页面说它可能有没保存的内容。要离开这个页面吗？",
+                    ""
+                ) { confirmed, _ ->
+                    try {
+                        result.complete(
+                            prompt.confirm(
+                                if (confirmed) {
+                                    AllowOrDeny.ALLOW
+                                } else {
+                                    AllowOrDeny.DENY
+                                }
+                            )
+                        )
+                    } catch (t: Throwable) {
+                        // Already answered; nothing left to do.
+                    }
+                }
+                return result
+            }
+
+            override fun onRepostConfirmPrompt(
+                s: GeckoSession,
+                prompt: PromptDelegate.RepostConfirmPrompt
+            ): GeckoResult<PromptDelegate.PromptResponse> {
+                // Reloading a page that arrived as a form
+                // submission needs the form sent again, and the
+                // engine asks first. Same unhandled-until-v0.263.0
+                // seam as beforeunload above: the default null was
+                // read by PromptCollection.confirmRepost as
+                // !!result?.allow == false, so reloading a POST
+                // result page in a Firefox tab silently did
+                // nothing. Answered through the same confirm
+                // dialog: confirm resends (ALLOW), anything else
+                // keeps the page as it is (DENY).
+                val result = GeckoResult<PromptDelegate.PromptResponse>()
+                onGeckoJsPrompt(
+                    GeckoJsPromptKind.CONFIRM,
+                    "这个页面是提交表单后打开的，重新加载需要把表单再提交一次，" +
+                        "可能造成重复提交。要继续吗？",
+                    ""
+                ) { confirmed, _ ->
+                    try {
+                        result.complete(
+                            prompt.confirm(
+                                if (confirmed) {
+                                    AllowOrDeny.ALLOW
+                                } else {
+                                    AllowOrDeny.DENY
+                                }
+                            )
+                        )
+                    } catch (t: Throwable) {
+                        // Already answered; nothing left to do.
+                    }
+                }
+                return result
+            }
+
             override fun onTextPrompt(
                 s: GeckoSession,
                 prompt: PromptDelegate.TextPrompt
@@ -4310,6 +4399,18 @@ class BrowserTab(
                 val options = prompt.authOptions
                 val onlyPassword = options.flags and
                     PromptDelegate.AuthPrompt.AuthOptions.Flags.ONLY_PASSWORD != 0
+                // Two more flags the engine hands over, wired
+                // through since v0.263.0 (before that they were
+                // read by nobody): PREVIOUS_FAILED says the last
+                // attempt was rejected, so the dialog can say so
+                // instead of looking like a first ask; PROXY says
+                // the challenger is a proxy, not the site, so the
+                // dialog must not promise the credentials go to
+                // "this website".
+                val previousFailed = options.flags and
+                    PromptDelegate.AuthPrompt.AuthOptions.Flags.PREVIOUS_FAILED != 0
+                val isProxy = options.flags and
+                    PromptDelegate.AuthPrompt.AuthOptions.Flags.PROXY != 0
                 // options.uri is @Nullable in the 132 AAR.
                 val authUri = options.uri ?: ""
                 onHttpAuth(
@@ -4318,7 +4419,9 @@ class BrowserTab(
                         realm = "",
                         message = prompt.message ?: "",
                         prefillUsername = options.username ?: "",
-                        onlyPassword = onlyPassword
+                        onlyPassword = onlyPassword,
+                        previousFailed = previousFailed,
+                        isProxy = isProxy
                     )
                 ) { user, pass ->
                     try {

@@ -6580,7 +6580,9 @@ fun BrowserApp(
         LaunchedEffect(Unit) { authFocusRequester.requestFocus() }
         AlertDialog(
             onDismissRequest = { answerAuth(null, null) },
-            title = { Text("这个网站需要登录") },
+            title = {
+                Text(if (info.isProxy) "代理需要登录" else "这个网站需要登录")
+            },
             text = {
                 LazyColumn {
                     item {
@@ -6590,10 +6592,20 @@ fun BrowserApp(
                                 info.realm.isNotBlank() ->
                                     "网站 ${info.host}（${info.realm}）" +
                                         "需要账号密码才能打开。"
+                                info.isProxy ->
+                                    "代理 ${info.host} 需要账号密码才能打开。"
                                 else ->
                                     "网站 ${info.host} 需要账号密码才能打开。"
                             }
                         )
+                    }
+                    if (info.previousFailed) {
+                        item {
+                            Text(
+                                "上次输入的账号或密码不对，请重新输入。",
+                                modifier = Modifier.padding(top = 8.dp)
+                            )
+                        }
                     }
                     if (!info.onlyPassword) {
                         item {
@@ -6682,7 +6694,11 @@ fun BrowserApp(
                     }
                     item {
                         Text(
-                            "账号密码只会发给这个网站，本应用不会保存。",
+                            if (info.isProxy) {
+                                "账号密码只会发给这个代理，本应用不会保存。"
+                            } else {
+                                "账号密码只会发给这个网站，本应用不会保存。"
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(top = 8.dp)
@@ -20840,6 +20856,17 @@ private fun SettingsScreen(
                             headlineContent = { Text("独立的 Cookie 罐") },
                             supportingContent = {
                                 Text("和系统 WebView 分开存；无痕是真隔离")
+                            }
+                        )
+                        ListItem(
+                            headlineContent = { Text("表单填写记录") },
+                            supportingContent = {
+                                Text(
+                                    "火狐内核会把填过的普通文本框内容记在" +
+                                        "自己的档案里方便下次填写，这个记录" +
+                                        "由内核管理，本应用关不掉；" +
+                                        "系统 WebView 不保存表单内容"
+                                )
                             }
                         )
                         ListItem(
