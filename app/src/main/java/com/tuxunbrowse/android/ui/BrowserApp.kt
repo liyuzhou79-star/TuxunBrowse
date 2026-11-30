@@ -4906,7 +4906,20 @@ fun BrowserApp(
     }
 
     BackHandler(enabled = fullscreenView != null) {
-        activeTab()?.exitFullscreen()
+        // The fullscreen view belongs to the on-screen shell's
+        // active tab (v0.248.0 three-shell parity audit): in
+        // fingerprint mode that is the fingerprint group's tab.
+        // This used to resolve only the normal group's active
+        // tab — in fingerprint mode the exit answered a tab that
+        // was not fullscreen (a no-op) and cleared the state
+        // anyway, so the fingerprint tab's custom-view callback
+        // was never answered and its WebView stayed in fullscreen
+        // with its page content hidden.
+        if (fingerprintMode) {
+            activeFpTab()?.exitFullscreen()
+        } else {
+            activeTab()?.exitFullscreen()
+        }
         fullscreenView = null
     }
 
@@ -5056,7 +5069,12 @@ fun BrowserApp(
                         }
                     },
                     pageTouchTick = pageTouchTick,
-                    httpsFirstEnabled = store.httpsFirstEnabled
+                    httpsFirstEnabled = store.httpsFirstEnabled,
+                    fullscreenView = fullscreenView,
+                    onExitFullscreen = {
+                        activeFpTab()?.exitFullscreen()
+                        fullscreenView = null
+                    }
                 )
             } else {
             BrowserScreen(
@@ -15110,7 +15128,17 @@ private fun FingerprintShell(
     // Until this version the shell loaded the resolved address
     // exactly as typed, so the setting silently did not apply
     // in this mode.
-    httpsFirstEnabled: Boolean = false
+    httpsFirstEnabled: Boolean = false,
+    // WebView fullscreen (v0.248.0 three-shell parity audit):
+    // the same two values the normal shell receives. Until
+    // this version the shell had no fullscreen branch at all —
+    // a fingerprint page asking for fullscreen set the
+    // app-wide state (system bars hid, the screen stayed on,
+    // the root back handler armed) but the view itself was
+    // rendered by nobody, so the video never appeared and the
+    // page sat blank behind a fullscreen that was not there.
+    fullscreenView: android.view.View? = null,
+    onExitFullscreen: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val shellScope = rememberCoroutineScope()
@@ -15342,6 +15370,54 @@ private fun FingerprintShell(
             focusManager.clearFocus()
             keyboardController?.hide()
         }
+    }
+    if (fullscreenView != null) {
+        // WebView fullscreen (e.g. a video): show only the
+        // fullscreen view plus an exit button — the normal
+        // shell's block, verbatim (v0.248.0). Back also exits,
+        // handled upstream by the root handler, which resolves
+        // this group's active tab. Returning here means none of
+        // the shell's own back layers below are composed while
+        // fullscreen is up, exactly like the normal shell.
+        Box(modifier = Modifier.fillMaxSize()) {
+            androidx.compose.ui.viewinterop.AndroidView(
+                factory = { fullscreenView },
+                modifier = Modifier.fillMaxSize()
+            )
+            FilledIconButton(
+                onClick = onExitFullscreen,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(12.dp)
+            ) {
+                Icon(Icons.Filled.Close, contentDescription = "退出全屏")
+            }
+        }
+        return
+    }
+    // System back, resolved in layers — the normal shell's
+    // chain (v0.248.0 three-shell parity audit). This shell
+    // used to carry only the address-focus layer at the bottom
+    // of this block, so on a web page the key fell through
+    // every layer and finished the activity: back left the app
+    // (and the mode) instead of going back inside the tab, and
+    // on the engine-unavailable page it left the app instead of
+    // going home. Declared weakest-first, like the normal
+    // shell — web-history back, then the fallback page (back
+    // does what its own "回首页" button does) — with the
+    // address-focus layer below still winning over both. The
+    // sheets, the menu and the dialogs are composed after this
+    // block, so they still win over every layer here; WebView
+    // fullscreen never reaches this block (the shell returned
+    // early above).
+    BackHandler(
+        enabled = activeTab != null && !activeTab.isHome &&
+            activeTab.canGoBack
+    ) {
+        activeTab?.goBack()
+    }
+    BackHandler(enabled = activeTab?.engineUnavailable == true) {
+        activeTab?.load(HOME_URL)
     }
     // Back while the address bar is being edited (v0.227.0):
     // the first press drops focus and the keyboard, the normal
