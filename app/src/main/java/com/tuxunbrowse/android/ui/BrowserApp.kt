@@ -3366,7 +3366,7 @@ fun BrowserApp(
         s.startupRestore?.let { store.startupRestore = it }
         s.textZoomPercent?.let { percent ->
             store.textZoomPercent = percent
-            tabs.forEach { it.applyTextZoom(percent) }
+            (tabs + fpTabs).forEach { it.applyTextZoom(percent) }
             GeckoHolder.applyFontSizeFactor(percent / 100f)
         }
         // Settings added to the backup slice in v0.51.0. Each one
@@ -3382,7 +3382,7 @@ fun BrowserApp(
         }
         s.webDarkMode?.let { enabled ->
             store.webDarkMode = enabled
-            tabs.forEach { it.applyWebDark(enabled) }
+            (tabs + fpTabs).forEach { it.applyWebDark(enabled) }
         }
         // Reader typesetting (v0.58.0): plain Store writes, plus a
         // style re-apply so a tab currently in reader mode picks the
@@ -3404,12 +3404,17 @@ fun BrowserApp(
             store.globalPrivacyControlEnabled = it
         }
         s.webRtcDisabled?.let { store.webRtcDisabled = it }
-        // Block third-party cookies (v0.232.0): plain Store write,
-        // same as the switches above — WebView tabs pick it up when
-        // their view is (re)configured, the Gecko runtime is
-        // re-applied from prefs by the call below.
+        // Block third-party cookies (v0.232.0): Store write plus
+        // the same live re-apply the settings switch performs
+        // (v0.247.0) — every live WebView in both groups takes
+        // the restored policy at once, sleeping tabs pick it up
+        // at rebuild, and the Gecko runtime is re-applied from
+        // prefs by the call below.
         s.blockThirdPartyCookiesEnabled?.let {
             store.blockThirdPartyCookiesEnabled = it
+            (tabs + fpTabs).forEach { tab ->
+                tab.applyThirdPartyCookiePolicy()
+            }
         }
         // Translation target (v0.226.0): plain Store write — the
         // translate sheet resolves it against the engine's
@@ -3424,7 +3429,7 @@ fun BrowserApp(
             GeckoHolder.applyPrivacySettings(context)
         }
         if (s.readerFontSize != null || s.readerBackground != null) {
-            tabs.forEach { it.applyReaderStyle() }
+            (tabs + fpTabs).forEach { it.applyReaderStyle() }
         }
         // Compat sites merge like the lists above (union): restoring
         // a backup must never delete a site the user marked here.
@@ -5535,14 +5540,28 @@ fun BrowserApp(
             onThemeModeChange = { mode -> onThemeModeChanged(mode) },
             onSearchEngineChange = { searchEngineState = store.searchEngine },
             onTextZoomChange = { percent ->
-                tabs.forEach { it.applyTextZoom(percent) }
+                // Both tab groups (v0.247.0): the settings page
+                // is reachable from the fingerprint shell too,
+                // and fingerprint tabs stay alive while it is
+                // open — iterating only the normal group left
+                // their live WebViews on the old value until a
+                // rebuild, under a row that promises open pages
+                // follow at once. The three apply functions are
+                // no-ops on Gecko tabs and on tabs not in reader
+                // mode, so widening the walk is safe.
+                (tabs + fpTabs).forEach { it.applyTextZoom(percent) }
                 GeckoHolder.applyFontSizeFactor(percent / 100f)
             },
             onWebDarkChange = { enabled ->
-                tabs.forEach { it.applyWebDark(enabled) }
+                (tabs + fpTabs).forEach { it.applyWebDark(enabled) }
             },
             onReaderStyleChange = {
-                tabs.forEach { it.applyReaderStyle() }
+                (tabs + fpTabs).forEach { it.applyReaderStyle() }
+            },
+            onBlockTpCookiesChange = {
+                (tabs + fpTabs).forEach {
+                    it.applyThirdPartyCookiePolicy()
+                }
             }
         )
 
@@ -19445,7 +19464,8 @@ private fun SettingsScreen(
     onSearchEngineChange: () -> Unit = {},
     onTextZoomChange: (Int) -> Unit,
     onWebDarkChange: (Boolean) -> Unit,
-    onReaderStyleChange: () -> Unit = {}
+    onReaderStyleChange: () -> Unit = {},
+    onBlockTpCookiesChange: () -> Unit = {}
 ) {
     // Every state below mirrors a stored setting. In-page edits
     // write the local state and the store together, so within this
@@ -20663,6 +20683,16 @@ private fun SettingsScreen(
                                 GeckoHolder.applyPrivacySettings(
                                     settingsContext
                                 )
+                                // WebView side (v0.247.0): the
+                                // Gecko call above re-postures the
+                                // Firefox runtime at once; the
+                                // parent re-applies the policy to
+                                // every live WebView in both tab
+                                // groups, so already-open tabs
+                                // follow the switch at the same
+                                // moment instead of at their next
+                                // rebuild.
+                                onBlockTpCookiesChange()
                             },
                             modifier = Modifier.semantics {
                                 contentDescription = "阻止第三方 Cookie"

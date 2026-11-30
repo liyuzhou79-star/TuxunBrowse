@@ -1020,10 +1020,12 @@ class BrowserTab(
     // level lives in the runtime's content-blocking categories.
     private val trackingStrictProvider: () -> Boolean = { false },
     // Whether the user blocks third-party cookies (v0.232.0):
-    // read live when a WebView is configured, the same supply
-    // pattern as [isAdBlockEnabled]. Gecko tabs ignore it —
-    // their cookie behaviour is a runtime content-blocking
-    // setting, applied in [GeckoHolder.applyPrivacySettings].
+    // read when a WebView's cookie policy is written — at
+    // configure time and again on every live re-apply
+    // (v0.247.0), the same supply pattern as [isAdBlockEnabled].
+    // Gecko tabs ignore it — their cookie behaviour is a
+    // runtime content-blocking setting, applied in
+    // [GeckoHolder.applyPrivacySettings].
     private val blockThirdPartyCookiesProvider: () -> Boolean =
         { false }
 ) {
@@ -1995,6 +1997,55 @@ class BrowserTab(
     }
 
     
+    /**
+     * The one place a WebView's cookie policy is written
+     * (v0.232.0, factored out in v0.247.0). First-party acceptance
+     * is pinned to the platform default (true) explicitly, so the
+     * whole policy is on the record, not on OEM defaults
+     * (v0.129.0 site-data audit). Third-party acceptance follows
+     * the user's "block third-party cookies" switch: allowed by
+     * default — blocking them breaks real sign-in flows (SSO
+     * redirect chains, payment pages embedded in iframes) — and
+     * rejected when the switch is on. A storage-bound fingerprint
+     * tab takes its policy from its own profile's manager
+     * (v0.196.0); the global manager only governs the default
+     * profile and would say nothing about this jar.
+     */
+    private fun applyCookiePolicy(view: WebView) {
+        try {
+            val cookieManager = if (fpStorageBound) {
+                fpStorageName?.let { name ->
+                    FpStorage.profileOrNull(name)?.cookieManager
+                } ?: CookieManager.getInstance()
+            } else {
+                CookieManager.getInstance()
+            }
+            cookieManager.setAcceptCookie(true)
+            cookieManager.setAcceptThirdPartyCookies(
+                view, !blockThirdPartyCookiesProvider()
+            )
+        } catch (t: Throwable) {
+            // Cookie policy is best-effort only; browsing must still work.
+        }
+    }
+
+    /**
+     * Re-apply the cookie policy to this tab's live WebView
+     * (v0.247.0 settings-effectiveness audit). Until this version
+     * the third-party half of the policy was written only when a
+     * view was created or rebuilt, so flipping the switch in
+     * settings changed nothing for already-open WebView tabs
+     * until each happened to be rebuilt — while the same flip
+     * re-postured the whole Gecko runtime at once. The settings
+     * page (and a backup restore) now calls this on every tab in
+     * both groups, so the WebView side follows the switch at the
+     * same moment. A sleeping tab has no view here; it picks the
+     * policy up from the provider when its view is rebuilt.
+     */
+    fun applyThirdPartyCookiePolicy() {
+        webView?.let { applyCookiePolicy(it) }
+    }
+
     fun applyTextZoom(percent: Int) {
         webView?.settings?.textZoom = percent
     }
@@ -2485,36 +2536,14 @@ class BrowserTab(
         view.settings.builtInZoomControls = true
         view.settings.displayZoomControls = false
         view.settings.textZoom = textZoomProvider()
-        // Third-party cookies follow the user's switch
-        // (v0.232.0): allowed by default — blocking them breaks
-        // real sign-in flows (SSO redirect chains, payment pages
-        // embedded in iframes) — and rejected when the user turns
-        // "block third-party cookies" on. The value is read from
-        // the provider at configure time, so a tab created or
-        // rebuilt after the switch flips follows the new choice.
-        // First-party acceptance is pinned to the platform default
-        // (true) explicitly as well (v0.129.0 site-data audit), so
-        // the whole cookie policy is on the record, not on OEM
-        // defaults.
-        try {
-            // A storage-bound fingerprint tab takes its cookie
-            // policy from its own profile's manager (v0.196.0);
-            // the global manager only governs the default
-            // profile and would say nothing about this jar.
-            val cookieManager = if (fpStorageBound) {
-                fpStorageName?.let { name ->
-                    FpStorage.profileOrNull(name)?.cookieManager
-                } ?: CookieManager.getInstance()
-            } else {
-                CookieManager.getInstance()
-            }
-            cookieManager.setAcceptCookie(true)
-            cookieManager.setAcceptThirdPartyCookies(
-                view, !blockThirdPartyCookiesProvider()
-            )
-        } catch (t: Throwable) {
-            // Cookie policy is best-effort only; browsing must still work.
-        }
+        // Cookie policy (v0.232.0, live re-apply added in
+        // v0.247.0): first-party acceptance pinned to the platform
+        // default (true) explicitly (v0.129.0 site-data audit),
+        // third-party acceptance follows the user's switch through
+        // the one helper below — configure time here, the popup
+        // child at creation, and every live view again whenever
+        // the switch flips (see applyThirdPartyCookiePolicy).
+        applyCookiePolicy(view)
         // Cache mode pinned to the platform default (LOAD_DEFAULT:
         // honour the server's cache headers) explicitly, in the
         // same pin-the-defaults spirit as the v0.113.0 pass
@@ -2961,6 +2990,15 @@ class BrowserTab(
                         FpStorage.bind(child, name)
                     }
                 }
+                // Cookie policy (v0.247.0): the child is a bare
+                // WebView that never goes through createWebView,
+                // so without this it would sit on the platform
+                // default (third-party cookies accepted) even
+                // when the user has blocking on, for as long as
+                // its document lives here. Same helper, same
+                // manager resolution — for a fingerprint opener
+                // the tab's binding above names the same jar.
+                applyCookiePolicy(child)
                 // Popup fingerprint coverage (v0.209.0): the child
                 // used to get the storage binding only, so a popup
                 // that never navigates to http (about:blank,
