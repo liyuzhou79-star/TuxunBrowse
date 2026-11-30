@@ -110,8 +110,8 @@ class DocsConsistencyTest {
         }
         assertTrue(
             "README must describe the self-check as " +
-                "$tensWord项探针 (${rowNames.size} probe rows)",
-            readme().contains("$tensWord项探针")
+                "${tensWord}项探针 (${rowNames.size} probe rows)",
+            readme().contains("${tensWord}项探针")
         )
     }
 }
