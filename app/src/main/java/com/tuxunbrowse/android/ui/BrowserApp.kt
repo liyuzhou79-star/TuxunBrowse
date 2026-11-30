@@ -2104,6 +2104,13 @@ fun BrowserApp(
             // Engine already gone; nothing left to answer.
         }
         sslPromptRequest = null
+        // The translate sheet belongs to the removed tab too
+        // (v0.250.0): left open across a recreation (a Gecko
+        // session death can land while it is up), it would keep
+        // reading the dead tab's frozen translation state — a
+        // working spinner that never settles — and its buttons
+        // would act on a destroyed session.
+        if (translateTab?.id == tabId) translateTab = null
         // Per-site permission prompts for the removed tab get
         // their refuse answer too (v0.227.0).
         denySitePermissionsForTab(tabId)
@@ -6907,6 +6914,22 @@ private fun TranslateSheet(
     )
     val detected = tab.translateDetectedLanguage
     val detectedSupported = tab.translateDetectedSupported
+    // Detection watchdog (v0.250.0): the engine reports the
+    // page language through the delegate, but on a page with
+    // nothing to detect (a full-screen image, a textless app)
+    // that report may simply never come — the "detecting" row
+    // must not sit there forever pretending work is under way.
+    // Twenty seconds is the same bound the fingerprint
+    // self-check's watchdog uses; if a late report still
+    // arrives, the row flips back to the normal flow on its own.
+    var detectTimedOut by remember(tab.id) { mutableStateOf(false) }
+    LaunchedEffect(tab.id, detected) {
+        detectTimedOut = false
+        if (detected == null) {
+            delay(20_000)
+            detectTimedOut = true
+        }
+    }
     fun displayName(
         code: String?,
         langs: List<TranslationsController.Language?>
@@ -6982,14 +7005,28 @@ private fun TranslateSheet(
                 else -> {
                     when {
                         detected == null -> item {
-                            ListItem(
-                                headlineContent = {
-                                    Text("正在识别这个页面的语言…")
-                                },
-                                supportingContent = {
-                                    Text("页面文字太少时可能识别不出来")
-                                }
-                            )
+                            if (detectTimedOut) {
+                                ListItem(
+                                    headlineContent = {
+                                        Text("没能识别出这个页面的语言")
+                                    },
+                                    supportingContent = {
+                                        Text(
+                                            "页面文字太少，或者这个页面" +
+                                                "没有能识别的文字时就会这样"
+                                        )
+                                    }
+                                )
+                            } else {
+                                ListItem(
+                                    headlineContent = {
+                                        Text("正在识别这个页面的语言…")
+                                    },
+                                    supportingContent = {
+                                        Text("页面文字太少时可能识别不出来")
+                                    }
+                                )
+                            }
                         }
                         !detectedSupported -> item {
                             ListItem(

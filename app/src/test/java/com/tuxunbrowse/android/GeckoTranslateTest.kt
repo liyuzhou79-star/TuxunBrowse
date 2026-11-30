@@ -193,6 +193,84 @@ class GeckoTranslateTest {
     }
 
     @Test
+    fun lateTranslateAnswersCannotSettleOnANewerPage() {
+        val src = tabControllerSource()
+        val body = segment(
+            src, "fun translatePage(", "fun captureThumbnail()"
+        )
+        // The success answer has always been phase-guarded; the
+        // failure answer and both restore answers must carry
+        // the same guard (v0.250.0). Without it, a result that
+        // lands after the user dismissed the sheet and the tab
+        // navigated — onPageStart already reset the phase for
+        // the new page — settles on the NEW page: a spurious
+        // failure (plus its toast), or a late restore wiping a
+        // fresh translation's state.
+        assertEquals(
+            2,
+            body.split("translatePhase == TranslatePhase.WORKING")
+                .size - 1
+        )
+        assertEquals(
+            2,
+            body.split("translatePhase == TranslatePhase.TRANSLATED")
+                .size - 1
+        )
+    }
+
+    @Test
+    fun pageStartClearsTheDetectedLanguageToo() {
+        val src = tabControllerSource()
+        val body = segment(
+            src, "override fun onPageStart(",
+            "override fun onProgressChange("
+        )
+        // The detected tag describes the old document; leaving
+        // it let the sheet present the old page's language as
+        // the new page's until the delegate re-reported
+        // (v0.250.0). The delegate re-detection the reset
+        // relies on is the same one that fills the tag on a
+        // tab's first page.
+        assertTrue(body.contains("translateDetectedLanguage = null"))
+        assertTrue(body.contains("translateDetectedSupported = false"))
+    }
+
+    @Test
+    fun removingATabReleasesItsTranslateSheet() {
+        val app = browserAppSource()
+        val body = segment(
+            app, "fun releaseTransientUiForRemovedTab(",
+            "fun recreateTab("
+        )
+        // A recreation landing while the sheet is up (a Gecko
+        // session death can arrive at any moment) must not
+        // leave the sheet bound to the destroyed tab, reading
+        // its frozen state and acting on a dead session
+        // (v0.250.0).
+        assertTrue(
+            body.contains(
+                "if (translateTab?.id == tabId) translateTab = null"
+            )
+        )
+    }
+
+    @Test
+    fun sheetDetectingStateIsBoundedByAWatchdog() {
+        val app = browserAppSource()
+        val body = segment(
+            app, "private fun TranslateSheet(", "private fun HomeContent("
+        )
+        // A page with nothing to detect may never produce a
+        // language report; the "detecting" row must settle into
+        // an honest could-not-detect row instead of implying
+        // work forever (v0.250.0, the self-check watchdog's
+        // precedent).
+        assertTrue(body.contains("detectTimedOut"))
+        assertTrue(body.contains("delay(20_000)"))
+        assertTrue(body.contains("没能识别出这个页面的语言"))
+    }
+
+    @Test
     fun bridgeUsesTheRuntimeTranslationStatics() {
         val src = sourceOf(
             "src/main/java/com/tuxunbrowse/android/engine/GeckoTranslate.kt"

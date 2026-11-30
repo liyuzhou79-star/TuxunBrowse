@@ -1769,7 +1769,16 @@ class BrowserTab(
                     }
                 },
                 { e ->
-                    if (geckoSession === session) {
+                    // Same liveness guard as the success path,
+                    // plus the phase: a failure that lands after
+                    // the user moved on (the sheet was dismissed
+                    // mid-translation and the tab navigated —
+                    // onPageStart already reset the phase for the
+                    // new page) must not brand the NEW page as
+                    // failed or fire its toast there (v0.250.0).
+                    if (geckoSession === session &&
+                        translatePhase == TranslatePhase.WORKING
+                    ) {
                         val message =
                             translateErrorText(translateErrorCodeOf(e))
                         translatePhase = TranslatePhase.FAILED
@@ -1797,13 +1806,21 @@ class BrowserTab(
         return try {
             translation.restoreOriginalPage().accept(
                 {
-                    if (geckoSession === session) {
+                    // Phase-guarded like translatePage's answers
+                    // (v0.250.0): a restore that completes after
+                    // the tab navigated and translated afresh
+                    // must not clear the NEW translation's state.
+                    if (geckoSession === session &&
+                        translatePhase == TranslatePhase.TRANSLATED
+                    ) {
                         translatePhase = TranslatePhase.IDLE
                         translatedToLanguage = null
                     }
                 },
                 { e ->
-                    if (geckoSession === session) {
+                    if (geckoSession === session &&
+                        translatePhase == TranslatePhase.TRANSLATED
+                    ) {
                         onFailure(
                             translateErrorText(translateErrorCodeOf(e))
                         )
@@ -3707,11 +3724,19 @@ class BrowserTab(
                 // A new page also ends any translation of the old
                 // one (v0.226.0): the engine re-detects the new
                 // page's language and reports it through the
-                // translations delegate; the detected tag itself
-                // is left for that report to replace.
+                // translations delegate. The detected tag is
+                // cleared too (v0.250.0): it describes the OLD
+                // document, and leaving it let the translate
+                // sheet present the old page's language as the
+                // new page's — and offer to translate from it —
+                // until the delegate's report landed. Until the
+                // report does, the sheet honestly shows its
+                // bounded "detecting" state.
                 translatePhase = TranslatePhase.IDLE
                 translatedToLanguage = null
                 translateFailure = null
+                translateDetectedLanguage = null
+                translateDetectedSupported = false
             }
 
             override fun onProgressChange(s: GeckoSession, p: Int) {
