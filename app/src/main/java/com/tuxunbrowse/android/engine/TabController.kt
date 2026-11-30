@@ -203,16 +203,40 @@ object GeckoHolder {
         }
     }
 
-    /** StorageController.clearData, verified in the 132 AAR. */
-    fun clearSiteData() {
+    /**
+     * StorageController.clearData, verified in the 132 AAR.
+     *
+     * The engine-side clear is asynchronous: it returns a
+     * GeckoResult that completes when the wipe has actually
+     * landed. [onComplete] is invoked on either outcome
+     * (success or failure — the clear stays best-effort, no
+     * per-item failure is reported) once the attempt is over,
+     * so a caller reporting completion waits for this half the
+     * same way the clear-data flow already waits for the
+     * WebView cookie callback (the v0.129.0 false-completion
+     * rule; the Gecko half joined it in v0.261.0). A runtime
+     * that never started has nothing to clear and completes
+     * immediately.
+     */
+    fun clearSiteData(onComplete: () -> Unit = {}) {
+        val rt = runtime
+        if (rt == null) {
+            onComplete()
+            return
+        }
         try {
-            runtime?.storageController?.clearData(
+            rt.storageController.clearData(
                 StorageController.ClearFlags.COOKIES or
                     StorageController.ClearFlags.DOM_STORAGES or
                     StorageController.ClearFlags.ALL_CACHES
+            ).accept(
+                { onComplete() },
+                { onComplete() }
             )
         } catch (t: Throwable) {
-            // Best-effort only.
+            // Best-effort only — but the completion still counts
+            // as answered, so a waiting caller never hangs.
+            onComplete()
         }
     }
 

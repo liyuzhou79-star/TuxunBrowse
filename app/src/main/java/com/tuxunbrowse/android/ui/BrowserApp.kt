@@ -3656,6 +3656,15 @@ fun BrowserApp(
             val removed = history.size
             history.clear()
             store.clearHistory()
+            // A full wipe also empties the recently-closed stack
+            // (v0.261.0 clear-data audit): its entries are this
+            // app's own record of visited pages (title + URL, up
+            // to ten), so leaving them behind would keep exactly
+            // the traces a full history clear claims to remove.
+            // Windowed ranges deliberately do NOT touch it —
+            // the dialog promises out-of-range records are kept,
+            // and stack entries carry no timestamps to range by.
+            recentClosedTabs.clear()
             return removed
         }
         val cutoff = historyClearCutoff(range, System.currentTimeMillis())
@@ -5620,9 +5629,37 @@ fun BrowserApp(
                 if (clearHistorySel) {
                     history.clear()
                     store.clearHistory()
+                    // Same full-wipe rule as clearHistoryRange(ALL)
+                    // (v0.261.0 clear-data audit): the recently-
+                    // closed stack is this app's own record of
+                    // visited pages (title + URL) and goes with
+                    // the history it belongs to.
+                    recentClosedTabs.clear()
+                }
+                // Completion latch (v0.261.0): the page's done
+                // message waits for EVERY selected engine half.
+                // The WebView cookie removal already answered
+                // through its own callback (v0.129.0); the Gecko
+                // clear is asynchronous inside the engine too and
+                // now answers through its own completion — before
+                // this, a selection without the WebView half
+                // reported "cleared" the moment the Gecko clear
+                // was dispatched, before it had landed (the same
+                // false-completion class, other engine).
+                val halves = java.util.concurrent.atomic.AtomicInteger(
+                    (if (clearGecko) 1 else 0) +
+                        (if (clearWebView) 1 else 0)
+                )
+                val doneFired =
+                    java.util.concurrent.atomic.AtomicBoolean(false)
+                val fireDone: () -> Unit = {
+                    if (doneFired.compareAndSet(false, true)) onDone()
+                }
+                val halfDone: () -> Unit = {
+                    if (halves.decrementAndGet() <= 0) fireDone()
                 }
                 if (clearGecko) {
-                    GeckoHolder.clearSiteData()
+                    GeckoHolder.clearSiteData { halfDone() }
                 }
                 if (clearWebView) {
                     // Full WebView spectrum (v0.129.0 site-data
@@ -5672,10 +5709,13 @@ fun BrowserApp(
                             } catch (t: Throwable) {
                                 // Persistence is best-effort only.
                             }
-                            onDone()
+                            halfDone()
                         }
-                } else {
-                    onDone()
+                }
+                if (halves.get() == 0) {
+                    // History-only selection: nothing asynchronous
+                    // is outstanding, answer at once.
+                    fireDone()
                 }
             },
         )
