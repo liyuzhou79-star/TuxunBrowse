@@ -324,7 +324,7 @@ import com.tuxunbrowse.android.engine.SniffKind
 import com.tuxunbrowse.android.engine.SniffedResource
 import com.tuxunbrowse.android.engine.TabLoadError
 import com.tuxunbrowse.android.engine.ThumbnailCache
-import com.tuxunbrowse.android.engine.normalizePickerMime
+import com.tuxunbrowse.android.engine.normalizePickerMimeTypes
 import com.tuxunbrowse.android.engine.EngineFallbackAction
 import com.tuxunbrowse.android.engine.engineFallbackActions
 import com.tuxunbrowse.android.engine.engineFallbackReason
@@ -3758,43 +3758,55 @@ fun BrowserApp(
         pendingFileAnswer = null
     }
     fun launchFilePicker(
-        mime: String,
+        mimes: List<String>,
         multiple: Boolean,
         answer: (List<android.net.Uri>) -> Unit
     ) {
         pendingFileAnswer?.invoke(emptyList())
         pendingFileAnswer = answer
-        // The page's accept hint is not necessarily a launchable MIME
-        // type (it can be a bare extension like ".pdf"); normalize it
-        // or the system picker cannot open at all and the request
-        // would end as a silent cancel (normalizePickerMime).
-        val launchMime = normalizePickerMime(mime)
+        // The page's accept declaration is normalized as a whole set
+        // by the handlers (normalizePickerMimeTypes): extensions and
+        // comma lists would otherwise leave the system picker with
+        // nothing launchable to show, or silently drop every accepted
+        // type after the first, and the request would end as a
+        // silent cancel or an unfilterable picker.
         try {
             if (multiple) {
-                fileChooserLauncher.launch(arrayOf(launchMime))
+                fileChooserLauncher.launch(mimes.toTypedArray())
             } else {
-                fileChooserSingleLauncher.launch(arrayOf(launchMime))
+                fileChooserSingleLauncher.launch(mimes.toTypedArray())
             }
         } catch (t: Throwable) {
             pendingFileAnswer = null
             answer(emptyList())
         }
     }
+    // Extension tokens in a page's accept declaration (".pdf") are
+    // mapped through the platform's own table; one both engines
+    // share, so the picker offers the same set either way.
+    val pickerExtensionMime: (String) -> String? = { extension ->
+        android.webkit.MimeTypeMap.getSingleton()
+            .getMimeTypeFromExtension(extension)
+    }
     fileChooserHandler = { params, callback ->
-        val mime = params.acceptTypes?.firstOrNull { it.isNotBlank() } ?: "*/*"
+        val mimes = normalizePickerMimeTypes(
+            params.acceptTypes?.toList(), pickerExtensionMime
+        )
         val multiple = params.mode ==
             android.webkit.WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
-        launchFilePicker(mime, multiple) { uris ->
+        launchFilePicker(mimes, multiple) { uris ->
             callback.onReceiveValue(
                 if (uris.isEmpty()) null else uris.toTypedArray()
             )
         }
     }
     geckoFileChooserHandler = { prompt, respond ->
-        val mime = prompt.mimeTypes?.firstOrNull { it.isNotBlank() } ?: "*/*"
+        val mimes = normalizePickerMimeTypes(
+            prompt.mimeTypes?.toList(), pickerExtensionMime
+        )
         val multiple = prompt.type ==
             GeckoSession.PromptDelegate.FilePrompt.Type.MULTIPLE
-        launchFilePicker(mime, multiple, respond)
+        launchFilePicker(mimes, multiple, respond)
     }
 
     // Gecko JavaScript dialogs: one at a time. A second prompt arriving

@@ -5490,6 +5490,46 @@ fun normalizePickerMime(raw: String?): String {
 }
 
 /**
+ * The full accept set of a page's file input, normalized for the
+ * system document picker (which natively takes an array of types).
+ * The engines hand the declaration over as a list whose entries may
+ * themselves be comma-joined; until v0.264.0 the app took only the
+ * first entry and normalized it alone, so a page accepting several
+ * types either lost every type after the first, or — when the whole
+ * declaration arrived as one comma-joined entry — lost the filter
+ * entirely to the pick-anything fallback. Now every token is kept:
+ * entries are split on commas, a well-formed MIME type passes
+ * through (same shape rule as [normalizePickerMime]), an extension
+ * token (".pdf", or a bare "pdf") is mapped through [extensionMime]
+ * and dropped when the platform cannot name it, and duplicates go.
+ * A genuine pick-anything token anywhere collapses the set to just
+ * it, and a set with nothing usable left falls back to it as well.
+ */
+fun normalizePickerMimeTypes(
+    raw: List<String?>?,
+    extensionMime: (String) -> String? = { null }
+): List<String> {
+    val tokens = raw.orEmpty()
+        .flatMap { it.orEmpty().split(',') }
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    if (tokens.any { it == "*/*" }) return listOf("*/*")
+    val out = LinkedHashSet<String>()
+    for (token in tokens) {
+        if ('/' in token) {
+            val normalized = normalizePickerMime(token)
+            if (normalized != "*/*") out.add(normalized)
+        } else {
+            val extension = token.removePrefix(".").lowercase()
+            if (extension.isNotEmpty()) {
+                extensionMime(extension)?.let { out.add(it) }
+            }
+        }
+    }
+    return if (out.isEmpty()) listOf("*/*") else out.toList()
+}
+
+/**
  * One query parameter of a special link, URL-decoded. These links are
  * usually opaque URIs (mailto:a@b?subject=x), where android.net.Uri
  * reports no query at all, so the query string is split by hand.
