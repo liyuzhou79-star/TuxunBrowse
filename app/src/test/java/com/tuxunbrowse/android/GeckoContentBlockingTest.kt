@@ -88,4 +88,40 @@ class GeckoContentBlockingTest {
         assertTrue(src.contains("setFingerprintingProtection(strict)"))
         assertTrue(src.contains("setGlobalPrivacyControl(gpc)"))
     }
+
+    @Test
+    fun cookieBehaviorConstantsMatchThePinnedAar() {
+        // javap on the pinned 132 AAR: CookieBehavior is a plain
+        // int table — ACCEPT_FIRST_PARTY (1) is the "reject
+        // third-party cookies" behaviour the user's switch maps
+        // to; ACCEPT_ALL (0) is the engine factory default.
+        assertEquals(0, ContentBlocking.CookieBehavior.ACCEPT_ALL)
+        assertEquals(
+            1, ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY
+        )
+        assertEquals(2, ContentBlocking.CookieBehavior.ACCEPT_NONE)
+        assertEquals(
+            5,
+            ContentBlocking.CookieBehavior
+                .ACCEPT_FIRST_PARTY_AND_ISOLATE_OTHERS
+        )
+    }
+
+    @Test
+    fun privacySettingsWireTheCookieBehaviorSwitch() {
+        val src = tabControllerSource()
+        assertTrue(
+            src.contains("prefs.getBoolean(\"block_tp_cookies\", false)")
+        )
+        assertTrue(src.contains("setCookieBehavior("))
+        assertTrue(src.contains("setCookieBehaviorPrivateMode("))
+        assertTrue(
+            src.contains(
+                "ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY"
+            )
+        )
+        assertTrue(
+            src.contains("ContentBlocking.CookieBehavior.ACCEPT_ALL")
+        )
+    }
 }

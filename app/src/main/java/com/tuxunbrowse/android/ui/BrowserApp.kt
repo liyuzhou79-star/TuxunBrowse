@@ -1916,6 +1916,9 @@ fun BrowserApp(
             trackingStrictProvider = {
                 store.trackingProtectionLevel ==
                     TrackingProtectionLevel.STRICT
+            },
+            blockThirdPartyCookiesProvider = {
+                store.blockThirdPartyCookiesEnabled
             }
         )
         created = tab
@@ -3194,6 +3197,8 @@ fun BrowserApp(
                 globalPrivacyControlEnabled =
                     store.globalPrivacyControlEnabled,
                 webRtcDisabled = store.webRtcDisabled,
+                blockThirdPartyCookiesEnabled =
+                    store.blockThirdPartyCookiesEnabled,
                 translateTargetLanguage =
                     store.translateTargetLanguage.takeIf { it.isNotBlank() }
             ),
@@ -3343,6 +3348,13 @@ fun BrowserApp(
             store.globalPrivacyControlEnabled = it
         }
         s.webRtcDisabled?.let { store.webRtcDisabled = it }
+        // Block third-party cookies (v0.232.0): plain Store write,
+        // same as the switches above — WebView tabs pick it up when
+        // their view is (re)configured, the Gecko runtime is
+        // re-applied from prefs by the call below.
+        s.blockThirdPartyCookiesEnabled?.let {
+            store.blockThirdPartyCookiesEnabled = it
+        }
         // Translation target (v0.226.0): plain Store write — the
         // translate sheet resolves it against the engine's
         // supported list when it opens.
@@ -3350,7 +3362,8 @@ fun BrowserApp(
             store.translateTargetLanguage = it
         }
         if (s.trackingProtectionLevel != null ||
-            s.globalPrivacyControlEnabled != null
+            s.globalPrivacyControlEnabled != null ||
+            s.blockThirdPartyCookiesEnabled != null
         ) {
             GeckoHolder.applyPrivacySettings(context)
         }
@@ -19226,6 +19239,9 @@ private fun SettingsScreen(
     var doNotTrack by remember(refreshTick) {
         mutableStateOf(store.doNotTrackEnabled)
     }
+    var blockTpCookies by remember(refreshTick) {
+        mutableStateOf(store.blockThirdPartyCookiesEnabled)
+    }
     var gpcSignal by remember(refreshTick) {
         mutableStateOf(store.globalPrivacyControlEnabled)
     }
@@ -20367,6 +20383,34 @@ private fun SettingsScreen(
                         }
                     )
                 }
+            }
+            item {
+                ListItem(
+                    headlineContent = { Text("阻止第三方 Cookie") },
+                    supportingContent = {
+                        Text(
+                            "其他网站不能借 Cookie 跨站追踪你；" +
+                                "少数嵌入登录可能受影响。"
+                        )
+                    },
+                    trailingContent = {
+                        // Named for TalkBack, same as the other
+                        // privacy switches on this page.
+                        Switch(
+                            checked = blockTpCookies,
+                            onCheckedChange = {
+                                blockTpCookies = it
+                                store.blockThirdPartyCookiesEnabled = it
+                                GeckoHolder.applyPrivacySettings(
+                                    settingsContext
+                                )
+                            },
+                            modifier = Modifier.semantics {
+                                contentDescription = "阻止第三方 Cookie"
+                            }
+                        )
+                    }
+                )
             }
             item {
                 ListItem(

@@ -1279,6 +1279,21 @@ class Store(private val context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_GPC, value).apply()
 
     /**
+     * Block third-party cookies (v0.232.0), default OFF: sites
+     * can no longer read or write cookies that belong to another
+     * site, which is the classic cross-site tracking channel.
+     * Both engines have a real path — WebView tabs get
+     * `CookieManager.setAcceptThirdPartyCookies(view, false)`
+     * (per profile jar, fingerprint tabs included); Gecko gets
+     * `ContentBlocking.setCookieBehavior(ACCEPT_FIRST_PARTY)`
+     * on the runtime, normal and private mode alike (verified
+     * against the pinned 132 AAR with javap).
+     */
+    var blockThirdPartyCookiesEnabled: Boolean
+        get() = safeBoolean(KEY_BLOCK_TP_COOKIES, false)
+        set(value) = prefs.edit().putBoolean(KEY_BLOCK_TP_COOKIES, value).apply()
+
+    /**
      * Disable WebRTC (v0.92.0), default OFF: stops pages from
      * opening peer connections, which can reveal the real IP
      * address behind a VPN. WebView tabs only, via the
@@ -2070,6 +2085,7 @@ class Store(private val context: Context) {
         private const val KEY_TP_LEVEL = "tp_level"
         private const val KEY_DNT = "dnt"
         private const val KEY_GPC = "gpc"
+        private const val KEY_BLOCK_TP_COOKIES = "block_tp_cookies"
         private const val KEY_WEBRTC_OFF = "webrtc_off"
         private const val KEY_FP_REGION = "fp_region"
         private const val KEY_FP_TIMEZONE = "fp_timezone"
@@ -2222,6 +2238,9 @@ data class BackupSettings(
     val doNotTrackEnabled: Boolean? = null,
     val globalPrivacyControlEnabled: Boolean? = null,
     val webRtcDisabled: Boolean? = null,
+    // Added in v0.232.0: block-third-party-cookies switch. Same
+    // optional-on-read treatment as the v0.51.0 additions.
+    val blockThirdPartyCookiesEnabled: Boolean? = null,
     // Added in v0.226.0: page-translation target language code
     // ("" never written — the exporter passes null for
     // follow-system, so an absent field keeps meaning
@@ -2250,6 +2269,9 @@ data class BackupSettings(
         if (doNotTrackEnabled != null) out.add("不要追踪开关")
         if (globalPrivacyControlEnabled != null) out.add("不出售或分享资料开关")
         if (webRtcDisabled != null) out.add("停用 WebRTC 开关")
+        if (blockThirdPartyCookiesEnabled != null) {
+            out.add("阻止第三方 Cookie 开关")
+        }
         if (translateTargetLanguage != null) out.add("翻译目标语言")
         return out
     }
@@ -2351,6 +2373,9 @@ fun backupToJson(
     }
     settings.globalPrivacyControlEnabled?.let {
         settingsObj.put("globalPrivacyControlEnabled", it)
+    }
+    settings.blockThirdPartyCookiesEnabled?.let {
+        settingsObj.put("blockThirdPartyCookiesEnabled", it)
     }
     settings.webRtcDisabled?.let {
         settingsObj.put("webRtcDisabled", it)
@@ -2538,6 +2563,8 @@ fun parseBackup(raw: String): BackupData? {
             globalPrivacyControlEnabled =
                 boolOf("globalPrivacyControlEnabled"),
             webRtcDisabled = boolOf("webRtcDisabled"),
+            blockThirdPartyCookiesEnabled =
+                boolOf("blockThirdPartyCookiesEnabled"),
             translateTargetLanguage = strOf("translateTargetLanguage")
         )
     }

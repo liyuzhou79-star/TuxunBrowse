@@ -134,6 +134,15 @@ object GeckoHolder {
      * the engine's own strip/allow lists decide which parameters
      * go (fbclid, gclid, msclkid and friends), the same trade-off
      * Firefox ships as part of ETP.
+     *
+     * v0.232.0 addition, same javap verification round:
+     * ContentBlocking.Settings also carries setCookieBehavior and
+     * setCookieBehaviorPrivateMode (CookieBehavior ACCEPT_ALL=0 /
+     * ACCEPT_FIRST_PARTY=1), so the user's block-third-party-
+     * cookies switch maps onto the runtime in both modes — on:
+     * ACCEPT_FIRST_PARTY (third-party cookies rejected); off:
+     * ACCEPT_ALL, which is the GeckoView factory default, pinned
+     * explicitly like everything else in this function.
      */
     fun applyPrivacySettings(context: Context) {
         val rt = runtime ?: return
@@ -143,6 +152,8 @@ object GeckoHolder {
             )
             val strict = prefs.getString("tp_level", null) == "strict"
             val gpc = prefs.getBoolean("gpc", false)
+            val blockTpCookies =
+                prefs.getBoolean("block_tp_cookies", false)
             rt.settings.contentBlocking.setAntiTracking(
                 if (strict) {
                     ContentBlocking.AntiTracking.STRICT
@@ -161,6 +172,20 @@ object GeckoHolder {
             rt.settings.contentBlocking.setQueryParameterStrippingEnabled(true)
             rt.settings.contentBlocking
                 .setQueryParameterStrippingPrivateBrowsingEnabled(true)
+            rt.settings.contentBlocking.setCookieBehavior(
+                if (blockTpCookies) {
+                    ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY
+                } else {
+                    ContentBlocking.CookieBehavior.ACCEPT_ALL
+                }
+            )
+            rt.settings.contentBlocking.setCookieBehaviorPrivateMode(
+                if (blockTpCookies) {
+                    ContentBlocking.CookieBehavior.ACCEPT_FIRST_PARTY
+                } else {
+                    ContentBlocking.CookieBehavior.ACCEPT_ALL
+                }
+            )
             rt.settings.setFingerprintingProtection(strict)
             rt.settings.setGlobalPrivacyControl(gpc)
         } catch (t: Throwable) {
@@ -997,7 +1022,14 @@ class BrowserTab(
     // (v0.92.0): widens this tab's WebView request interception to
     // AdBlocker's strict host list. Gecko tabs ignore it — their
     // level lives in the runtime's content-blocking categories.
-    private val trackingStrictProvider: () -> Boolean = { false }
+    private val trackingStrictProvider: () -> Boolean = { false },
+    // Whether the user blocks third-party cookies (v0.232.0):
+    // read live when a WebView is configured, the same supply
+    // pattern as [isAdBlockEnabled]. Gecko tabs ignore it —
+    // their cookie behaviour is a runtime content-blocking
+    // setting, applied in [GeckoHolder.applyPrivacySettings].
+    private val blockThirdPartyCookiesProvider: () -> Boolean =
+        { false }
 ) {
     val id: Int = nextTabId++
     var url by mutableStateOf(startUrl)
@@ -2389,13 +2421,17 @@ class BrowserTab(
         view.settings.builtInZoomControls = true
         view.settings.displayZoomControls = false
         view.settings.textZoom = textZoomProvider()
-        // Third-party cookies stay allowed: blocking them breaks
+        // Third-party cookies follow the user's switch
+        // (v0.232.0): allowed by default — blocking them breaks
         // real sign-in flows (SSO redirect chains, payment pages
-        // embedded in iframes) far more often than it helps.
+        // embedded in iframes) — and rejected when the user turns
+        // "block third-party cookies" on. The value is read from
+        // the provider at configure time, so a tab created or
+        // rebuilt after the switch flips follows the new choice.
         // First-party acceptance is pinned to the platform default
         // (true) explicitly as well (v0.129.0 site-data audit), so
         // the whole cookie policy is on the record, not on OEM
-        // defaults. Zero behaviour change.
+        // defaults.
         try {
             // A storage-bound fingerprint tab takes its cookie
             // policy from its own profile's manager (v0.196.0);
@@ -2409,7 +2445,9 @@ class BrowserTab(
                 CookieManager.getInstance()
             }
             cookieManager.setAcceptCookie(true)
-            cookieManager.setAcceptThirdPartyCookies(view, true)
+            cookieManager.setAcceptThirdPartyCookies(
+                view, !blockThirdPartyCookiesProvider()
+            )
         } catch (t: Throwable) {
             // Cookie policy is best-effort only; browsing must still work.
         }

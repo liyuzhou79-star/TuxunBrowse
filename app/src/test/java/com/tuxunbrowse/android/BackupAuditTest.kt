@@ -50,6 +50,7 @@ class FullBackupRoundTripAuditTest {
             doNotTrackEnabled = true,
             globalPrivacyControlEnabled = true,
             webRtcDisabled = true,
+            blockThirdPartyCookiesEnabled = true,
             translateTargetLanguage = "zh-Hans"
         )
         val json = backupToJson(
@@ -63,7 +64,7 @@ class FullBackupRoundTripAuditTest {
         )
         val data = parseBackup(json)!!
         assertEquals(settings, data.settings)
-        assertEquals(19, data.settings.overwriteSummary().size)
+        assertEquals(20, data.settings.overwriteSummary().size)
         assertEquals(listOf("compat.example"), data.compatSites)
         assertEquals(listOf("desk.example"), data.desktopSites)
         assertEquals(listOf("工作", "空夹"), data.bookmarkFolders)
