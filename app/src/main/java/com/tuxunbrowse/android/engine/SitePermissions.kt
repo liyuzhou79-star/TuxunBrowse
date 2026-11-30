@@ -198,10 +198,8 @@ fun parseSitePermissions(
     }
     val out = LinkedHashMap<String, Map<SitePermissionKind, Boolean>>()
     val names = root.names() ?: return emptyMap()
-    var i = 0
-    while (i < names.length() && out.size < MAX_SITE_PERMISSION_ORIGINS) {
+    for (i in 0 until names.length()) {
         val origin = names.optString(i)
-        i++
         if (sitePermissionOriginOf(origin) != origin) continue
         val obj = root.opt(origin) as? JSONObject ?: continue
         val kinds = LinkedHashMap<SitePermissionKind, Boolean>()
@@ -214,5 +212,12 @@ fun parseSitePermissions(
         }
         if (kinds.isNotEmpty()) out[origin] = kinds
     }
-    return out
+    // The cap is applied through the same retention function
+    // the write side uses (v0.236.0): collect everything valid
+    // first, then keep the sorted-first MAX origins. The old
+    // loop stopped at the cap in names() order — which set
+    // survived then depended on the JSON object's key order,
+    // while the writer's cap is sorted; now both sides keep
+    // literally the same set.
+    return capSitePermissionOrigins(out)
 }
