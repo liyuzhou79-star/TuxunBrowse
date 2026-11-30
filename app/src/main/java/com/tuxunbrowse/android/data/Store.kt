@@ -19,13 +19,11 @@ enum class SearchEngine(
     val label: String,
     val template: String,
 ) {
-    // Suggestion endpoints (v0.50.0, all curl-verified from the build
-    // VM, no key/token needed, all answer the same OpenSearch JSON
-    // shape [query, [suggestion, ...]]):
-    // - Baidu: ie=UTF-8 is load-bearing — without it the endpoint
-    //   answers GBK bytes and Chinese suggestions come out garbled.
-    // - Bing: api.bing.com/osjson.aspx works; the www.bing.com/AS/
-    //   Suggestions endpoint answered empty in testing, not used.
+    // Search URL templates only: %s takes the URL-encoded query
+    // (see searchUrl). The online search suggestions that once
+    // sat next to these templates were removed in v0.91.0, and
+    // the custom-engine entry went with them — these four
+    // built-in engines are the whole list.
     BAIDU(
         "baidu", "百度", "https://www.baidu.com/s?wd=%s"
     ),
@@ -264,12 +262,20 @@ fun customFingerprintAdmission(
     return current.none { it.sameCombinationAs(entry) }
 }
 
-/** One address-bar suggestion row, from a bookmark or a history entry. */
+/** One address-bar suggestion row. Production rows are bookmarks. */
 data class Suggestion(val title: String, val url: String, val bookmarked: Boolean)
 
 /**
- * Address-bar suggestions: bookmarks first, then history, matched by a
- * case-insensitive substring on title or URL, de-duplicated by URL.
+ * Address-bar suggestions, matched by a case-insensitive substring
+ * on title or URL, de-duplicated by URL, bookmarks first.
+ *
+ * Production call sites pass BOOKMARKS ONLY (an empty history
+ * list): history has been kept out of the address bar by the
+ * user's standing rule since v0.13.0 and lives on the History
+ * page. The [history] parameter remains part of this function's
+ * original contract (its merge order is pinned by tests), but no
+ * production caller feeds it — SearchAndHomeRescanTest pins both
+ * call sites to the empty list so the rule cannot silently drift.
  */
 fun matchSuggestions(
     query: String,
@@ -1229,10 +1235,6 @@ class Store(private val context: Context) {
     var themeMode: ThemeMode
         get() = ThemeMode.fromId(safeString(KEY_THEME_MODE, null))
         set(value) = prefs.edit().putString(KEY_THEME_MODE, value.id).apply()
-
-    /** Display name of the user's custom search engine (CUSTOM only). */
-
-    /** URL template of the custom search engine; must contain %s. */
 
     var adBlockEnabled: Boolean
         get() = safeBoolean(KEY_AD_BLOCK, true)
@@ -2923,6 +2925,33 @@ fun bookmarksFromHtml(raw: String): Pair<List<Bookmark>, Int> {
     return out to skipped
 }
 
+/**
+ * True when [lower] (the lower-cased input) names the local host
+ * itself: exactly "localhost", or "localhost" followed by a port,
+ * path, query or fragment delimiter. A bare prefix is NOT the
+ * host — words that merely START with "localhost" (a search
+ * phrase like "localhost打不开", or a word like "localhosts")
+ * are words to search for. Before v0.246.0 the check was a plain
+ * startsWith, which navigated such phrases to a nonsense host
+ * instead of searching them.
+ */
+private fun isLocalhostHostInput(lower: String): Boolean =
+    lower == "localhost" ||
+        lower.startsWith("localhost:") ||
+        lower.startsWith("localhost/") ||
+        lower.startsWith("localhost?") ||
+        lower.startsWith("localhost#")
+
+/**
+ * The one host-shape test behind both [resolveInput] and
+ * [isUrlLikeInput]: no spaces, and either a dot somewhere or the
+ * local host. Kept as a single shared function so the resolver
+ * and its mirror can never drift apart on what counts as a host.
+ */
+private fun looksLikeHostInput(text: String, lower: String): Boolean =
+    !text.contains(" ") &&
+        (text.contains(".") || isLocalhostHostInput(lower))
+
 /** Turn whatever the user typed into a URL: full URL, bare host, or a search. */
 fun resolveInput(
     input: String,
@@ -2949,9 +2978,7 @@ fun resolveInput(
     // "https://HTTP://…" instead of passing it through.
     val lower = text.lowercase()
     if (lower.startsWith("http://") || lower.startsWith("https://")) return text
-    val looksLikeHost = !text.contains(" ") &&
-        (text.contains(".") || lower.startsWith("localhost"))
-    return if (looksLikeHost) {
+    return if (looksLikeHostInput(text, lower)) {
         "https://$text"
     } else {
         searchEngine.searchUrl(text)
@@ -2971,11 +2998,11 @@ fun isUrlLikeInput(input: String): Boolean {
         .trim()
     if (text.isEmpty()) return false
     // Mirror resolveInput exactly, including its case-insensitive
-    // scheme and localhost checks (v0.114.0).
+    // scheme check (v0.114.0) — the host shape itself comes from
+    // the one shared looksLikeHostInput, so the two cannot drift.
     val lower = text.lowercase()
     if (lower.startsWith("http://") || lower.startsWith("https://")) return true
-    return !text.contains(" ") &&
-        (text.contains(".") || lower.startsWith("localhost"))
+    return looksLikeHostInput(text, lower)
 }
 
 /**

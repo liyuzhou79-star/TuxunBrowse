@@ -7268,8 +7268,8 @@ private fun HomeContent(
     // bar's row: when the home search box gains focus while empty,
     // read the clipboard ONCE at that focus moment (never in the
     // background, never at startup) and offer its text as the top
-    // suggestion row. Incognito home tabs never read the clipboard,
-    // the same gate the online suggestions above already apply.
+    // suggestion row. Incognito home tabs never read the clipboard —
+    // the same incognito rule the address bar's paste row follows.
     val homeClipboardManager = LocalClipboardManager.current
     var homePasteCandidate by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(homeSearchFocused, activeIncognito) {
@@ -7287,7 +7287,7 @@ private fun HomeContent(
     val homeShowPasteRow = homeSearchFocused &&
         homePasteCandidate != null && query.isBlank()
     // The home submit path, shared by the search box's own submit
-    // and by tapping an online suggestion or the search tail: the
+    // and by tapping a suggestion row or the search tail: the
     // same blocked-scheme refusal and the same resolveInput call
     // with the home box's current engine. Returns true when a page
     // was actually opened.
@@ -7538,8 +7538,8 @@ private fun HomeContent(
         // and only when the clipboard actually holds text — so the
         // default home page otherwise stays exactly brand + search
         // box + quick grid. Rows mirror the
-        // address bar's: bookmark matches first, then online words,
-        // then the "search this" tail, in an official Card of
+        // address bar's: bookmark matches first, then the
+        // "search this" tail, in an official Card of
         // ListItems inside the home page's own scrolling grid.
         if (homeBookmarkSuggestions.isNotEmpty() ||
             homeShowSearchTail || homeShowPasteRow
