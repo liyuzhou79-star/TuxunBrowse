@@ -2233,6 +2233,49 @@ class BrowserTab(
 
     @SuppressLint("SetJavaScriptEnabled")
     @Suppress("DEPRECATION")
+    /**
+     * The ad-block answer both WebView clients share: the main
+     * tab client and the window.open popup child client
+     * (v0.231.0 — the child used to have no hook at all, so a
+     * popup document's own subresources, loaded in the child
+     * before its navigation is forwarded back to a real tab,
+     * bypassed the lists). One rule for both: enabled check,
+     * [AdBlocker] match at the tab's strictness, and on a hit
+     * the shared counter post plus the blank response.
+     *
+     * The count posts onto [counterView] — the tab's own
+     * WebView in both cases: the popup child is never attached
+     * to a window, so a runnable posted onto it might never
+     * run, while the opener is the very view the main client
+     * counts on. Runs on the hook's background thread; the
+     * counter itself is UI state and stays behind the post.
+     */
+    private fun adBlockResponseOrNull(
+        counterView: WebView,
+        host: String?
+    ): android.webkit.WebResourceResponse? {
+        if (!isAdBlockEnabled()) return null
+        val resolvedHost = host ?: return null
+        if (!AdBlocker.isBlockedHost(
+                resolvedHost, trackingStrictProvider()
+            )
+        ) {
+            return null
+        }
+        // Count it on the main thread: this callback runs on a
+        // background thread, the counter is UI state. The
+        // lifetime total rides the very same post, so the two
+        // counters are one count, not two.
+        counterView.post {
+            blockedCount++
+            onBlockedRequest()
+        }
+        return android.webkit.WebResourceResponse(
+            "text/plain", "utf-8",
+            java.io.ByteArrayInputStream(ByteArray(0))
+        )
+    }
+
     private fun createWebView(context: Context): WebView {
         val view = WebView(context)
         // Fingerprint storage isolation (v0.196.0, one jar per
@@ -2504,25 +2547,7 @@ class BrowserTab(
                 // itself is the same AdBlocker core the string entry
                 // point funnels through — same list, same rule.
                 if (!isAdBlockEnabled()) return null
-                val host = request.url?.host ?: return null
-                return if (
-                    AdBlocker.isBlockedHost(host, trackingStrictProvider())
-                ) {
-                    // Count it on the main thread: this callback runs
-                    // on a background thread, the counter is UI state.
-                    // The lifetime total rides the very same post, so
-                    // the two counters are one count, not two.
-                    wv.post {
-                        blockedCount++
-                        onBlockedRequest()
-                    }
-                    android.webkit.WebResourceResponse(
-                        "text/plain", "utf-8",
-                        java.io.ByteArrayInputStream(ByteArray(0))
-                    )
-                } else {
-                    null
-                }
+                return adBlockResponseOrNull(wv, request.url?.host)
             }
 
             override fun shouldOverrideUrlLoading(
@@ -2871,6 +2896,24 @@ class BrowserTab(
                     return true
                 }
                 child.webViewClient = object : WebViewClient() {
+                    override fun shouldInterceptRequest(
+                        cv: WebView,
+                        request: WebResourceRequest
+                    ): android.webkit.WebResourceResponse? {
+                        // The same blocking as the main client
+                        // (v0.231.0): until the navigation below
+                        // is forwarded, the popup document loads
+                        // its own subresources inside this child,
+                        // and without this hook they bypassed the
+                        // lists entirely. The shared helper counts
+                        // onto the opener view (wv), the tab's own
+                        // WebView — this child is never attached,
+                        // so it is not a safe counter target.
+                        return adBlockResponseOrNull(
+                            wv, request.url?.host
+                        )
+                    }
+
                     override fun shouldOverrideUrlLoading(
                         cv: WebView,
                         request: WebResourceRequest

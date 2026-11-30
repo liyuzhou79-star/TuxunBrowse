@@ -756,13 +756,16 @@ fun BrowserApp(
             }
         }
     }
-    // Blocklist warm-up (v0.229.0): the shipped host lists are
-    // several MB of text and parse into the lookup sets on a
-    // background thread (AdBlocker.ensureLoaded). Kicking it off
-    // at the first frame keeps the first page load from racing
-    // the parse; until it lands, matching runs on the small
-    // built-in supplement table. ensureLoaded is idempotent and
-    // non-blocking, so this is just the earliest convenient call.
+    // Blocklist warm-up (v0.229.0, load path reworked in
+    // v0.231.0): the shipped host lists load on a background
+    // thread (AdBlocker.ensureLoaded) into a sorted-host index.
+    // Kicking it off at the first frame gets it going at the
+    // earliest moment; the request path additionally waits out
+    // an in-flight load (bounded, background threads only), so
+    // the first page is matched against the full lists, not
+    // just the small built-in supplement table. ensureLoaded is
+    // idempotent and non-blocking, so this is just the earliest
+    // convenient call.
     LaunchedEffect(Unit) {
         AdBlocker.ensureLoaded(context.applicationContext)
     }

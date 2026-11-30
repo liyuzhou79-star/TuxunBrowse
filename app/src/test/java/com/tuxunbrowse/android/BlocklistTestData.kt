@@ -12,18 +12,21 @@ import java.io.File
  */
 object BlocklistTestData {
 
-    fun assetLines(assetName: String): List<String> {
+    fun assetLines(assetName: String): List<String> =
+        assetFile(assetName).readLines().filter { it.isNotBlank() }
+
+    /** The asset's raw bytes (the production loader's input). */
+    fun assetBytes(assetName: String): ByteArray =
+        assetFile(assetName).readBytes()
+
+    private fun assetFile(assetName: String): File {
         val rel = "src/main/assets/$assetName"
         var dir: File? = File(System.getProperty("user.dir"))
         while (dir != null) {
             val direct = File(dir, rel)
-            if (direct.isFile) {
-                return direct.readLines().filter { it.isNotBlank() }
-            }
+            if (direct.isFile) return direct
             val inApp = File(dir, "app/$rel")
-            if (inApp.isFile) {
-                return inApp.readLines().filter { it.isNotBlank() }
-            }
+            if (inApp.isFile) return inApp
             dir = dir.parentFile
         }
         error("blocklist asset $assetName not found from " +
