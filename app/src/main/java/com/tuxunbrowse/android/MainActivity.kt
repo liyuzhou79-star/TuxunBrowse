@@ -1,6 +1,7 @@
 package com.tuxunbrowse.android
 
 import android.content.Intent
+import android.graphics.drawable.ColorDrawable
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -10,10 +11,13 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.toArgb
 import androidx.core.view.WindowCompat
 import com.tuxunbrowse.android.data.Store
 import com.tuxunbrowse.android.data.ThemeMode
 import com.tuxunbrowse.android.ui.BrowserApp
+import com.tuxunbrowse.android.ui.DarkBg
+import com.tuxunbrowse.android.ui.PaperBg
 import com.tuxunbrowse.android.ui.TuxunBrowseTheme
 
 class MainActivity : ComponentActivity() {
@@ -56,6 +60,14 @@ class MainActivity : ComponentActivity() {
      */
     private var themeMode by mutableStateOf(ThemeMode.SYSTEM)
 
+    /**
+     * The darkness the window background was last painted with
+     * (see the SideEffect in onCreate): null until first paint,
+     * so the background is only re-set when the resolved theme
+     * actually flips, not on every recomposition.
+     */
+    private var appliedWindowDark: Boolean? = null
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -79,10 +91,28 @@ class MainActivity : ComponentActivity() {
             // other way in settings — dark icons would vanish on the
             // dark UI (and vice versa). Keep the bar icons matched to
             // the theme actually on screen.
+            //
+            // The window background has the same split: the platform
+            // theme (values / values-night) resolves it from the
+            // system night mode only, so with a forced theme it
+            // stayed on the system side behind the UI — most
+            // visible before the first Compose frame paints, the
+            // exact flash the night resource exists to prevent for
+            // the follow-system case. Paint it from the resolved
+            // theme too, from the scheme's own background values.
+            // (The system-drawn starting window still follows the
+            // platform theme; no app code runs early enough to
+            // reach it.)
             SideEffect {
                 val controller = WindowCompat.getInsetsController(window, window.decorView)
                 controller.isAppearanceLightStatusBars = !darkTheme
                 controller.isAppearanceLightNavigationBars = !darkTheme
+                if (appliedWindowDark != darkTheme) {
+                    appliedWindowDark = darkTheme
+                    window.setBackgroundDrawable(
+                        ColorDrawable((if (darkTheme) DarkBg else PaperBg).toArgb())
+                    )
+                }
             }
             TuxunBrowseTheme(darkTheme = darkTheme) {
                 BrowserApp(

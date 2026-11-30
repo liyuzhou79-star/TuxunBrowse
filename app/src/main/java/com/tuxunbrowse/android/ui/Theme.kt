@@ -16,6 +16,17 @@ val BrowseBlueDeep = Color(0xFF0842A0)
 val PaperBg = Color(0xFFF7F8FA)
 val InkText = Color(0xFF1A1C1E)
 
+/**
+ * The dark scheme's background/surface, named so the other two
+ * places that must agree with it can take it from here instead
+ * of restating the value: MainActivity paints the window
+ * background from it (the platform theme only ever resolves
+ * that background from the *system* night mode), and
+ * res/values/colors.xml's browse_bg_dark mirrors it for the
+ * platform theme. ThemeWindowBackgroundTest pins the mirrors.
+ */
+val DarkBg = Color(0xFF111417)
+
 private val LightScheme = lightColorScheme(
     primary = BrowseBlue,
     onPrimary = Color(0xFFFFFFFF),
@@ -70,9 +81,9 @@ private val DarkScheme = darkColorScheme(
     onError = Color(0xFF601410),
     errorContainer = Color(0xFF8C1D18),
     onErrorContainer = Color(0xFFF9DEDC),
-    background = Color(0xFF111417),
+    background = DarkBg,
     onBackground = Color(0xFFE3E7EC),
-    surface = Color(0xFF111417),
+    surface = DarkBg,
     onSurface = Color(0xFFE3E7EC),
     surfaceContainerLowest = Color(0xFF0B0D0F),
     surfaceContainerLow = Color(0xFF191C1F),
