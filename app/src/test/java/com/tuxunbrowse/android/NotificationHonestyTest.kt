@@ -96,10 +96,12 @@ class NotificationHonestyTest {
                     "\"android.permission.POST_NOTIFICATIONS\""
             )
         )
-        // The display path itself stays absent: if a delegate is
-        // ever registered for real, this audit must be redone and
-        // the grant flow restored with it.
-        assertFalse(app.contains("setWebNotificationDelegate"))
+        // The display path itself stays uncalled: if a delegate
+        // is ever registered for real, this audit must be redone
+        // and the grant flow restored with it. (Call shape, with
+        // the parenthesis: the fixing comment in the branch names
+        // the method while explaining why it is never called.)
+        assertFalse(app.contains("setWebNotificationDelegate("))
     }
 
     @Test
