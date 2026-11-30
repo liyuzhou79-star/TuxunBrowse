@@ -1137,6 +1137,31 @@ class BrowserTab(
     private var geckoFindSeq = 0
 
     /**
+     * Per-load Gecko history bookkeeping (v0.267.0 navigation
+     * audit). The WebView side records a visit in onPageFinished,
+     * where the view's title already belongs to the finished page.
+     * The Gecko side used to record in onLocationChange — where
+     * [title] still holds the PREVIOUS page's title (the new one
+     * only arrives later, on ContentDelegate.onTitleChange), so
+     * Gecko history entries carried the wrong page's title, or
+     * the bare URL for a tab's first page, and were never
+     * corrected. The record now happens in onPageStop — the
+     * finish point, the WebView side's twin — with the title the
+     * load itself reported ([geckoLoadTitle], blank when it never
+     * reported one, exactly like a title-less WebView page).
+     * [geckoLoadCommitted] is set by onLocationChange when it
+     * writes [url], so the set of loads recorded is the set that
+     * used to be recorded: a load whose location never commits —
+     * including one the user abandoned by going home, whose
+     * location write is gated out there — records nothing, and
+     * repeat location changes inside one load now yield one
+     * entry for the final URL instead of one per hop, again like
+     * the WebView side. Both fields reset at every onPageStart.
+     */
+    private var geckoLoadTitle: String = ""
+    private var geckoLoadCommitted: Boolean = false
+
+    /**
      * The query the WebView's current find session was started with
      * (v0.124.0 find audit). findAllAsync always restarts the find
      * session and lands on the FIRST match, so it may only run when
@@ -3772,7 +3797,14 @@ class BrowserTab(
                 // opens itself.
                 if (newUrl != null && url != HOME_URL) {
                     url = newUrl
-                    if (!incognito && newUrl.startsWith("http")) onVisit(title, newUrl)
+                    // No history write here (v0.267.0): the title
+                    // at this moment still belongs to the previous
+                    // page. The visit is recorded when the load
+                    // finishes (onPageStop) with the load's own
+                    // title; this flag only marks that the load
+                    // committed a location, which is what decides
+                    // whether it is recorded at all.
+                    geckoLoadCommitted = true
                 }
             }
 
@@ -3905,6 +3937,11 @@ class BrowserTab(
             override fun onPageStart(s: GeckoSession, startUrl: String) {
                 // A fresh load is under way; any earlier failure is over.
                 loadError = null
+                // Per-load history bookkeeping starts clean
+                // (v0.267.0): this load has committed no location
+                // and reported no title of its own yet.
+                geckoLoadCommitted = false
+                geckoLoadTitle = ""
                 // HTTPS-first marker hygiene (v0.239.0), the
                 // WebView twin in onPageStarted: a load starting
                 // anywhere other than the recorded upgraded
@@ -3953,6 +3990,22 @@ class BrowserTab(
                 // the load failed (onLoadError set loadError), so
                 // the error page can offer its http fallback.
                 if (success && loadError == null) clearHttpsUpgradeMarker()
+                // History (v0.267.0): this is the Gecko finish
+                // point, the twin of the WebView side's
+                // onPageFinished record — same moment in the
+                // load's life, and by now the load's own title
+                // has been reported (onTitleChange), so the
+                // entry carries this page's title instead of the
+                // previous page's. Failed loads record too
+                // (success == false): the WebView finish fires
+                // for those as well. The committed flag keeps
+                // the recorded set identical to the set the old
+                // location-point record produced.
+                if (geckoLoadCommitted && !incognito &&
+                    url.startsWith("http")
+                ) {
+                    onVisit(geckoLoadTitle, url)
+                }
             }
         }
         // Blocked-content counter (v0.214.0 old-conclusion review):
@@ -4035,7 +4088,16 @@ class BrowserTab(
         // NavigationDelegate (where older versions had them).
         session.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(s: GeckoSession, newTitle: String?) {
-                if (!newTitle.isNullOrBlank()) title = newTitle
+                if (!newTitle.isNullOrBlank()) {
+                    title = newTitle
+                    // The current load's own title, kept apart
+                    // from [title] so the history entry written
+                    // when the load finishes (onPageStop) names
+                    // this page even if a later title change has
+                    // not landed yet — and never the previous
+                    // page (v0.267.0).
+                    geckoLoadTitle = newTitle
+                }
             }
 
             // Long-press context menu. ContextElement's shape was

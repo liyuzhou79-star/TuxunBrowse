@@ -133,10 +133,14 @@ class IncognitoIsolationTest {
         )
         assertTrue(
             "Gecko history callback must stay incognito-guarded",
+            // v0.267.0: the Gecko record moved from
+            // onLocationChange to onPageStop (with the load's own
+            // title — at location time the title still belongs to
+            // the previous page). The incognito guard moved with
+            // it; NavigationHistoryRescanTest pins the full shape.
             tc.contains(
-                "if (!incognito && newUrl.startsWith(\"http\")) " +
-                    "onVisit(title, newUrl)"
-            )
+                "if (geckoLoadCommitted && !incognito &&"
+            ) && tc.contains("onVisit(geckoLoadTitle, url)")
         )
     }
 

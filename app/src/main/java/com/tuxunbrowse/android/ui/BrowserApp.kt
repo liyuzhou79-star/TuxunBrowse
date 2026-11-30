@@ -9234,8 +9234,22 @@ private fun BrowserScreen(
                         modifier = Modifier
                             .size(48.dp)
                             .combinedClickable(
+                                // Greyed on the home page too
+                                // (v0.267.0 navigation audit): home
+                                // is an app page outside the engine's
+                                // history stack — the system back
+                                // layers have always refused there —
+                                // but this button only read the
+                                // stack state, which survives going
+                                // home, so it looked live and its tap
+                                // silently moved the hidden engine's
+                                // stack, changing where a later back
+                                // would land. The menu row, the edge
+                                // strips and the fingerprint shell's
+                                // twins carry the same isHome term.
                                 enabled =
-                                    activeTab?.canGoBack == true,
+                                    activeTab?.canGoBack == true &&
+                                    activeTab?.isHome == false,
                                 onClick = {
                                     if (activeTab?.canGoBack ==
                                         true
@@ -9253,7 +9267,8 @@ private fun BrowserScreen(
                                 ToolbarSpec.BOTTOM_ICON_DP.dp
                             ),
                             tint = if (
-                                activeTab?.canGoBack == true
+                                activeTab?.canGoBack == true &&
+                                activeTab?.isHome == false
                             ) {
                                 MaterialTheme.colorScheme.onSurface
                             } else {
@@ -9267,7 +9282,8 @@ private fun BrowserScreen(
                             .size(48.dp)
                             .combinedClickable(
                                 enabled =
-                                    activeTab?.canGoForward == true,
+                                    activeTab?.canGoForward == true &&
+                                    activeTab?.isHome == false,
                                 onClick = {
                                     if (activeTab?.canGoForward ==
                                         true
@@ -9285,7 +9301,8 @@ private fun BrowserScreen(
                                 ToolbarSpec.BOTTOM_ICON_DP.dp
                             ),
                             tint = if (
-                                activeTab?.canGoForward == true
+                                activeTab?.canGoForward == true &&
+                                activeTab?.isHome == false
                             ) {
                                 MaterialTheme.colorScheme.onSurface
                             } else {
@@ -9712,8 +9729,14 @@ private fun BrowserScreen(
             // Edge-swipe navigation (v0.179.0): over the web
             // content only (fullscreen chrome-hidden keeps it
             // too — the early return above hosts its own view —
-            // this overlay sits in the normal content box).
-            if (activeTab != null && !chromeHidden) {
+            // this overlay sits in the normal content box). The
+            // home page is app content, not web content, so the
+            // strips stay off it (v0.267.0): a swipe there used
+            // to fire goBack/goForward into the hidden engine
+            // and silently move its history stack.
+            if (activeTab != null && activeTab?.isHome == false &&
+                !chromeHidden
+            ) {
                 EdgeSwipeNavigation(
                     onBack = { activeTab?.goBack() },
                     onForward = { activeTab?.goForward() }
@@ -9740,7 +9763,8 @@ private fun BrowserScreen(
         MenuPanelCircleRow {
             FilledTonalIconButton(
                 onClick = { showMenu = false; activeTab?.goBack() },
-                enabled = activeTab?.canGoBack == true
+                enabled = activeTab?.canGoBack == true &&
+                    activeTab?.isHome == false
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack,
@@ -9751,7 +9775,8 @@ private fun BrowserScreen(
                 onClick = {
                     showMenu = false; activeTab?.goForward()
                 },
-                enabled = activeTab?.canGoForward == true
+                enabled = activeTab?.canGoForward == true &&
+                    activeTab?.isHome == false
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowForward,
@@ -15666,7 +15691,11 @@ private fun FingerprintShell(
                 ) {
                     IconButton(
                         onClick = { activeTab?.goBack() },
-                        enabled = activeTab?.canGoBack == true
+                        // The fingerprint home is an app page too:
+                        // greyed there like the normal shell's bar
+                        // (v0.267.0).
+                        enabled = activeTab?.canGoBack == true &&
+                            activeTab?.isHome == false
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowBack,
@@ -15678,7 +15707,8 @@ private fun FingerprintShell(
                     }
                     IconButton(
                         onClick = { activeTab?.goForward() },
-                        enabled = activeTab?.canGoForward == true
+                        enabled = activeTab?.canGoForward == true &&
+                            activeTab?.isHome == false
                     ) {
                         Icon(
                             Icons.AutoMirrored.Filled.ArrowForward,
@@ -16170,7 +16200,8 @@ private fun FingerprintShell(
         MenuPanelCircleRow {
             FilledTonalIconButton(
                 onClick = { showFpMenu = false; activeTab?.goBack() },
-                enabled = activeTab?.canGoBack == true
+                enabled = activeTab?.canGoBack == true &&
+                    activeTab?.isHome == false
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowBack,
@@ -16181,7 +16212,8 @@ private fun FingerprintShell(
                 onClick = {
                     showFpMenu = false; activeTab?.goForward()
                 },
-                enabled = activeTab?.canGoForward == true
+                enabled = activeTab?.canGoForward == true &&
+                    activeTab?.isHome == false
             ) {
                 Icon(
                     Icons.AutoMirrored.Filled.ArrowForward,
