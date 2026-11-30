@@ -140,11 +140,65 @@ object FingerprintScript {
             cachedPayload?.let {
                 if (cachedFor == key) return it
             }
-            val built = buildPayload(resolved, protection)
+            val built = stripPayloadComments(buildPayload(resolved, protection))
             cachedFor = key
             cachedPayload = built
             built
         }
+    }
+
+    /**
+     * Lossless injection narrowing (v0.234.0 fluency audit): the
+     * assembled payload is parsed by the renderer at document start
+     * in EVERY frame, and ~52% of its bytes were non-code — the
+     * design-rationale comment lines the template carries (~39%)
+     * plus per-line template indentation (~13%). This pass drops
+     * full-line `//` comments and trims each line's leading and
+     * trailing whitespace, keeping every newline, so statement
+     * separation (ASI) and all code bytes are untouched.
+     *
+     * The transform is only sound for a source with a specific
+     * shape, so it VALIDATES that shape first and returns the
+     * source unchanged unless every precondition holds:
+     *  - no backtick anywhere (no template literals — a comment-
+     *    looking line could be string content there);
+     *  - no line ends in a single backslash (no line continuations
+     *    — a continued string/regex line's leading whitespace and
+     *    any `//` on it would be content, not syntax);
+     *  - every `//` occurrence starts its (trimmed) line (no
+     *    inline comments and no `//` inside a string or regex —
+     *    either would be cut mid-token by a line-based pass).
+     * A future template edit that breaks a precondition simply
+     * ships the payload unstripped — same behaviour, larger bytes.
+     *
+     * Verified before landing (scratch/fp_audit_38, Node harnesses
+     * against the real JP / Pixel 8 Pro payload, original vs
+     * stripped): the 75-leaf stability snapshot, the CreepJS probe,
+     * the audio aggregate probe and the sensor probe all produced
+     * byte-identical output. The Python port in that audit
+     * (strip38.py) is the same algorithm; keep the two in step.
+     */
+    internal fun stripPayloadComments(src: String): String {
+        if (src.contains('`')) return src
+        val lines = src.split('\n')
+        for (line in lines) {
+            val trimmedEnd = line.trimEnd()
+            if (trimmedEnd.endsWith('\\') &&
+                !trimmedEnd.endsWith("\\\\")
+            ) {
+                return src
+            }
+            if (line.contains("//") && !line.trim().startsWith("//")) {
+                return src
+            }
+        }
+        val out = ArrayList<String>(lines.size)
+        for (line in lines) {
+            val s = line.trim()
+            if (s.startsWith("//")) continue
+            out.add(s)
+        }
+        return out.joinToString("\n")
     }
 
     private fun buildPayload(
