@@ -4755,6 +4755,51 @@ fun saveGeckoDownload(
 }
 
 /**
+ * Startup sweep for Gecko-download artefacts orphaned by process
+ * death (v0.243.0 background audit). [saveGeckoDownload] lands a
+ * download by inserting a MediaStore Downloads row with
+ * IS_PENDING = 1 and clearing the flag only when the copy
+ * completes; every in-process failure path deletes the row in its
+ * finally block. A process death mid-copy runs no finally block:
+ * the pending row — and the partial bytes behind it — would stay
+ * in MediaStore forever, invisible to the user (a pending row is
+ * shown only to its owning app, and this app never lists pending
+ * rows) and impossible to clean up from any screen. Any pending
+ * row that already exists when a new process starts can only be
+ * such a leftover: this process has not begun any copy yet, and
+ * rows are only ever created by the copy path. Deleting exactly
+ * those rows (pending flag set, added no later than
+ * [addedBeforeSeconds], the process-start cutoff the caller
+ * passes) restores the save path's no-partial-artefact rule
+ * across process death without touching a live copy's row. The
+ * pre-Android-10 file path has no equivalent marker — a partial
+ * file there carries its final name and cannot be told apart
+ * from a finished download — so it is deliberately NOT swept by
+ * name; that residual is recorded in the checkpoint instead.
+ * Best-effort: returns how many rows were removed, 0 on any
+ * failure or below Android 10 (no IS_PENDING before API 29).
+ */
+fun sweepStalePendingDownloads(
+    context: Context,
+    addedBeforeSeconds: Long
+): Int {
+    if (android.os.Build.VERSION.SDK_INT < 29) return 0
+    return try {
+        context.contentResolver.delete(
+            android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI,
+            android.provider.MediaStore.Downloads.IS_PENDING +
+                " = 1 AND " +
+                android.provider.MediaStore.Downloads.DATE_ADDED +
+                " <= ?",
+            arrayOf(addedBeforeSeconds.toString())
+        )
+    } catch (t: Throwable) {
+        // Hygiene is best-effort; a failed sweep changes nothing.
+        0
+    }
+}
+
+/**
  * Hand a URL to the system DownloadManager with the full set of
  * request headers a browser download needs:
  * - User-Agent: the one the DownloadListener reported; when the

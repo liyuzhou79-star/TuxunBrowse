@@ -181,6 +181,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -349,6 +350,7 @@ import com.tuxunbrowse.android.engine.savePageScreenshot
 import com.tuxunbrowse.android.engine.sharePageScreenshot
 import com.tuxunbrowse.android.engine.resolveDownloadFileName
 import com.tuxunbrowse.android.engine.startSystemDownload
+import com.tuxunbrowse.android.engine.sweepStalePendingDownloads
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -768,6 +770,30 @@ fun BrowserApp(
     // convenient call.
     LaunchedEffect(Unit) {
         AdBlocker.ensureLoaded(context.applicationContext)
+    }
+    // Stale pending-download sweep (v0.243.0 background audit): a
+    // Gecko download whose copy is cut short by process death
+    // leaves a MediaStore Downloads row stuck at IS_PENDING = 1 —
+    // partial bytes the user can neither see nor delete from any
+    // screen (pending rows are visible only to their owning app,
+    // and this app never lists them). Any pending row already
+    // present at process start can only be such a leftover: this
+    // process's first copy cannot begin before the first frame,
+    // and rows are created only by the copy path. Deleting exactly
+    // those rows here — once, on IO, with this moment as the
+    // DATE_ADDED cutoff (seconds) — restores the save path's
+    // no-partial-artefact rule across process death; rows this
+    // process creates later are never in scope. Best-effort and
+    // silent; no live download changes.
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.withContext(
+            kotlinx.coroutines.Dispatchers.IO
+        ) {
+            sweepStalePendingDownloads(
+                context.applicationContext,
+                System.currentTimeMillis() / 1000
+            )
+        }
     }
     // Page-guard payload warm-up (v0.95.0 startup audit): the
     // payload is a ~150 KB asset read plus assembly, cached per
@@ -13317,34 +13343,48 @@ private fun DownloadsScreen(
     // id filter ignores status, so a row that just finished still
     // comes back carrying its final state. When nothing is in
     // progress no query runs at all. Leaving the screen cancels
-    // this effect (it is composition-scoped), so there is no
-    // background polling. Gecko in-progress rows need no polling:
-    // GeckoDownloadTracker.active is a snapshot state list the copy
-    // loop publishes progress into (v0.69.0) — already reactive.
+    // this effect (it is composition-scoped). Gecko in-progress
+    // rows need no polling: GeckoDownloadTracker.active is a
+    // snapshot state list the copy loop publishes progress into
+    // (v0.69.0) — already reactive.
+    // Background gate (v0.243.0 background audit): composition
+    // scope alone did NOT stop this loop when the whole app went
+    // to the background with this screen still open — it kept
+    // waking once a second (and re-querying while any download
+    // was active) for rows nobody was looking at. The loop now
+    // runs inside repeatOnLifecycle(STARTED): dropping below
+    // STARTED cancels it, returning relaunches it, and the
+    // visible-screen behaviour is unchanged.
     val entriesSnapshot = rememberUpdatedState(entries)
+    val hostLifecycleOwner =
+        androidx.compose.ui.platform.LocalLifecycleOwner.current
     LaunchedEffect(Unit) {
-        while (true) {
-            delay(1000)
-            val current = entriesSnapshot.value
-            val activeIds = current.filter {
-                it.status == android.app.DownloadManager.STATUS_PENDING ||
-                    it.status == android.app.DownloadManager.STATUS_RUNNING ||
-                    it.status == android.app.DownloadManager.STATUS_PAUSED
-            }.map { it.id }
-            if (activeIds.isEmpty()) continue
-            val fresh = kotlinx.coroutines.withContext(
-                kotlinx.coroutines.Dispatchers.IO
-            ) {
-                readDownloadEntries(
-                    context,
-                    android.app.DownloadManager.Query()
-                        .setFilterById(*activeIds.toLongArray())
-                )
+        hostLifecycleOwner.repeatOnLifecycle(
+            androidx.lifecycle.Lifecycle.State.STARTED
+        ) {
+            while (true) {
+                delay(1000)
+                val current = entriesSnapshot.value
+                val activeIds = current.filter {
+                    it.status == android.app.DownloadManager.STATUS_PENDING ||
+                        it.status == android.app.DownloadManager.STATUS_RUNNING ||
+                        it.status == android.app.DownloadManager.STATUS_PAUSED
+                }.map { it.id }
+                if (activeIds.isEmpty()) continue
+                val fresh = kotlinx.coroutines.withContext(
+                    kotlinx.coroutines.Dispatchers.IO
+                ) {
+                    readDownloadEntries(
+                        context,
+                        android.app.DownloadManager.Query()
+                            .setFilterById(*activeIds.toLongArray())
+                    )
+                }
+                if (fresh.isEmpty()) continue
+                val freshById = fresh.associateBy { it.id }
+                val merged = current.map { freshById[it.id] ?: it }
+                if (merged != current) entries = merged
             }
-            if (fresh.isEmpty()) continue
-            val freshById = fresh.associateBy { it.id }
-            val merged = current.map { freshById[it.id] ?: it }
-            if (merged != current) entries = merged
         }
     }
 
