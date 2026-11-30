@@ -79,6 +79,39 @@ class FingerprintConsistencyTest {
     }
 
     @Test
+    fun audioGainStepsDifferForEveryCombination() {
+        // v0.230.0: the payload rescales every audio channel
+        // by a seed-derived gain (step = SEED mod 2001,
+        // gain = 1 + (step - 1000) * 2e-6; see
+        // noiseAudioChannel in FingerprintScript). The gain
+        // is what separates two profiles' audio aggregates
+        // on one host, so the step must differ for every
+        // combination and must never be 1000 — gain 1.0
+        // would leave that profile at the host's own sum.
+        val steps = mutableSetOf<Int>()
+        for (profile in FingerprintProfiles.all) {
+            for (device in profile.devices) {
+                val resolved = FingerprintProfiles.resolve(
+                    profile.regionId,
+                    profile.timezones.first().id,
+                    device.id,
+                    profile.language
+                )
+                val step = ((resolved.seed % 2001) + 2001) % 2001
+                assertTrue(
+                    "audio gain step $step reused",
+                    steps.add(step)
+                )
+                assertTrue(
+                    "audio gain step 1000 is a no-op",
+                    step != 1000
+                )
+            }
+        }
+        assertEquals(32, steps.size)
+    }
+
+    @Test
     fun languageChainsAreWellFormedForEveryOption() {
         for (profile in FingerprintProfiles.all) {
             for (option in profile.languageOptions) {

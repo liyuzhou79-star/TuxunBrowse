@@ -212,6 +212,20 @@ class FpLieDetectionTest {
     }
 
     @Test
+    fun audioAggregateGainIsSeedDerived() {
+        // v0.230.0: a whole-channel gain keyed by SEED mod
+        // 2001 separates the profiles' audio aggregates;
+        // without it the ±1e-7 stride noise leaves every
+        // profile at the host's sum, byte for byte. The
+        // constants here and the per-library steps pinned in
+        // FingerprintConsistencyTest are two halves of one
+        // rule.
+        val p = payload()
+        assertTrue(p.contains("((SEED % 2001) + 2001) % 2001"))
+        assertTrue(p.contains("1 + (fpGainStep - 1000) * 2e-6"))
+    }
+
+    @Test
     fun audioCopyDoorSharesTheNoiseStory() {
         // copyFromChannel reads the same store without going
         // through getChannelData; both doors now run the one

@@ -1642,6 +1642,31 @@ object FingerprintScript {
         if (!seen) { seen = {}; noised.set(buf, seen); }
         if (seen[channel]) return data;
         seen[channel] = true;
+        // Seed-derived whole-channel gain (v0.230.0): the
+        // stride noise below moves the aggregate sums that
+        // fingerprinters total over a fixed window by only
+        // ~1e-7 — five orders of magnitude below the spread
+        // between real devices — so every profile on one host
+        // summed to the host's own value, byte for byte, and
+        // profiles stayed linkable by audio alone. A smooth
+        // per-seed gain rescales the whole channel BEFORE the
+        // stride pass: step = SEED mod 2001 (normalised),
+        // gain = 1 + (step - 1000) * 2e-6, inside
+        // [0.998, 1.002] and inside the real-device spread.
+        // Same seed, same gain, so same-profile reads stay
+        // deterministic; exact zeros stay zero; both read
+        // doors share this one pass, so they still agree
+        // sample for sample. The step arithmetic is pinned
+        // against the profile library by a unit test: no
+        // two combinations share a step and no step is 1000
+        // (gain 1.0 would leave a profile at the host sum).
+        var fpGainStep = ((SEED % 2001) + 2001) % 2001;
+        var fpGain = 1 + (fpGainStep - 1000) * 2e-6;
+        if (fpGain !== 1) {
+          for (var gi = 0; gi < data.length; gi++) {
+            data[gi] = data[gi] * fpGain;
+          }
+        }
         for (var i = 0; i < data.length; i += 997) {
           // Exact zeros stay zero (v0.221.0): a silent render —
           // an oscillator at frequency 0, a compressor's
