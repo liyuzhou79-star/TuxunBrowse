@@ -4163,17 +4163,32 @@ fun BrowserApp(
         onDispose { activity?.lifecycle?.removeObserver(observer) }
     }
 
-    // Gecko active-tab rule (v0.35.0): exactly one created Gecko
+    // Active-tab engine rule (v0.35.0): exactly one created Gecko
     // session is active — the visible tab's; every other created
-    // session is inactive. Keyed on activeTabId and run after
-    // composition, when a newly selected tab's session has been
-    // created by TabContent, so first-switch tabs are covered too.
-    // (Before this, tab switches never touched setActive at all.)
+    // session is inactive, so non-visible tabs do not keep
+    // rendering or playing media. Keyed on activeTabId and run
+    // after composition, when a newly selected tab's session has
+    // been created by TabContent, so first-switch tabs are covered
+    // too. (Before this, tab switches never touched setActive at
+    // all.) The WebView half of the same rule rides the same pass
+    // since v0.259.0: the switched-away WebView tab gets
+    // pauseEngine() and the newly visible one resumeEngine(),
+    // because leaving composition only stops a WebView's frame
+    // rendering — media and JS timers are paused by onPause(),
+    // the platform's offscreen switch, not by detaching. Before
+    // this version the WebView side had no switch-time call at
+    // all, so a video left playing in a WebView tab could keep
+    // sounding after the user switched away, while the Gecko
+    // twin went silent. Both calls are idempotent and null-safe
+    // for tabs whose engine was never created.
     LaunchedEffect(activeTabId) {
         // Stamp the newly active tab as most recently used BEFORE
         // the sleep pass reads the stamps (v0.41.0).
         activeTab()?.noteUsed()
-        tabs.forEach { it.applyEngineActiveState(it.id == activeTabId) }
+        tabs.forEach {
+            if (it.id == activeTabId) it.resumeEngine(true)
+            else it.pauseEngine()
+        }
         // Engine sleep pass (v0.41.0): keyed on activeTabId, so it
         // runs after every tab creation and every tab switch — by
         // the time this effect runs, the newly active tab's engine
@@ -4190,9 +4205,16 @@ fun BrowserApp(
     // exactly like the normal pass, after composition, when the
     // shell's TabContent has created the newly shown tab's engine.
     // Fingerprint tabs are WebView-only, so there is no Gecko
-    // active-state to apply here.
+    // active-state to apply here — but the WebView half of the
+    // active-tab rule (pause the switched-away tab, resume the
+    // visible one, v0.259.0) applies exactly as in the normal
+    // group.
     LaunchedEffect(activeFpTabId) {
         activeFpTab()?.noteUsed()
+        fpTabs.forEach {
+            if (it.id == activeFpTabId) it.resumeEngine(true)
+            else it.pauseEngine()
+        }
         enforceFpEngineSleepLimit()
     }
 
@@ -4371,14 +4393,24 @@ fun BrowserApp(
         val deny =
             GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
         when (perm.permission) {
-            // No user data leaves the device for these: autoplay
-            // is a playback preference, media-key-system is DRM
-            // playback (the WebView protected-media twin), and
-            // persistent storage only asks that the site's own
-            // data not be evicted early — the app's clear-data
-            // still wipes it. All allowed without a prompt.
+            // Autoplay (v0.259.0 media audit): the WebView side
+            // pins mediaPlaybackRequiresUserGesture, so a page can
+            // never start media on its own there. The Gecko engine
+            // asks the app instead — and until this version the
+            // answer was an unconditional allow, so the same page
+            // COULD autoplay with sound in a Firefox tab. Denied
+            // now, audible and inaudible alike, so both engines
+            // share one rule: playback starts on a user gesture.
+            // (Playback the user starts by tapping is user
+            // activation and never comes through this permission.)
             GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE,
-            GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE,
+            GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE -> respond(deny)
+            // No user data leaves the device for these:
+            // media-key-system is DRM playback (the WebView
+            // protected-media twin), and persistent storage only
+            // asks that the site's own data not be evicted early —
+            // the app's clear-data still wipes it. Both allowed
+            // without a prompt.
             GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS,
             GeckoSession.PermissionDelegate.PERMISSION_PERSISTENT_STORAGE -> respond(allow)
             GeckoSession.PermissionDelegate.PERMISSION_GEOLOCATION ->

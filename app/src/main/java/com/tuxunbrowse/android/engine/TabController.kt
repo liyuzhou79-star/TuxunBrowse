@@ -2316,15 +2316,16 @@ class BrowserTab(
     }
 
     /**
-     * Host (activity) went to the background (v0.35.0): pause this
-     * tab's engine so page media stops and JS timers/rendering idle
-     * instead of running on in the background. WebView gets its
-     * standard onPause(); a Gecko session is set inactive (signature
-     * verified against the GeckoView 132 AAR by parsing the class
-     * file: public setActive(Z)V, i.e. setActive(boolean)). Tabs
-     * whose engine was never created have nothing to pause. Both
-     * calls are idempotent, so an ON_PAUSE followed by ON_STOP is
-     * harmless.
+     * Pause this tab's engine so page media stops and JS
+     * timers/rendering idle instead of running on unseen. Two
+     * callers: the host lifecycle (activity went to the background,
+     * v0.35.0) and the tab-switch pass (this tab stopped being the
+     * visible one, v0.259.0). WebView gets its standard onPause();
+     * a Gecko session is set inactive (signature verified against
+     * the GeckoView 132 AAR by parsing the class file: public
+     * setActive(Z)V, i.e. setActive(boolean)). Tabs whose engine
+     * was never created have nothing to pause. Both calls are
+     * idempotent, so an ON_PAUSE followed by ON_STOP is harmless.
      */
     fun pauseEngine() {
         try {
@@ -2340,12 +2341,14 @@ class BrowserTab(
     }
 
     /**
-     * Host came back to the foreground (v0.35.0): resume this tab's
-     * engine. WebView tabs all resume (onResume() is cheap and safe
-     * even for a tab that is not on screen); a Gecko session is only
-     * reactivated when [active] says this is the visible tab — the
-     * rest stay inactive, matching the tab-switch rule in
-     * [applyEngineActiveState].
+     * Resume this tab's engine. Two callers: the host lifecycle
+     * (activity came back to the foreground, v0.35.0 — WebView tabs
+     * all resume there, onResume() being cheap and safe even for a
+     * tab that is not on screen) and the tab-switch pass (this tab
+     * just became the visible one, v0.259.0). A Gecko session is
+     * only reactivated when [active] says this is the visible
+     * tab — the rest stay inactive, matching the tab-switch rule
+     * in [applyEngineActiveState].
      */
     fun resumeEngine(active: Boolean) {
         try {
@@ -2360,9 +2363,14 @@ class BrowserTab(
      * The one place that decides whether this tab's Gecko session is
      * the active one (v0.35.0): the visible tab's session is active,
      * every other created session is inactive, so non-visible tabs
-     * do not keep rendering or playing media. WebView tabs need no
-     * equivalent — only the visible tab's WebView is composed, and
-     * the host pause/resume pair above covers the background case.
+     * do not keep rendering or playing media. The WebView half of
+     * the same rule is the pause/resume pair above, applied per tab
+     * switch by the app-side pass (v0.259.0): only the visible
+     * tab's WebView is composed, but leaving composition stops
+     * frame rendering only — media and timers are paused by
+     * onPause(), not by detaching — so switched-away WebView tabs
+     * are paused through [pauseEngine] exactly like Gecko sessions
+     * are deactivated here.
      */
     fun applyEngineActiveState(active: Boolean) {
         if (engine != Engine.GECKO) return
@@ -2558,9 +2566,11 @@ class BrowserTab(
         // platform default pinned for the record — media playback
         // requires a user gesture (the default true), so pages
         // cannot start audible video on their own. Zero behaviour
-        // change. Gecko has no wired equivalent: nothing in the
-        // runtime/session settings touches autoplay, so the Gecko
-        // side simply follows the engine's own default policy.
+        // change. The Gecko twin is not a setting: the engine asks
+        // the app through its permission delegate, and the app
+        // denies both autoplay permissions so the same rule holds
+        // there (v0.259.0; the answer was an unconditional allow
+        // before, which let Gecko tabs autoplay with sound).
         view.settings.mediaPlaybackRequiresUserGesture = true
         view.settings.builtInZoomControls = true
         view.settings.displayZoomControls = false

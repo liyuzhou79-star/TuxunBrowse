@@ -3007,6 +3007,8 @@
             } else if (v.webkitSetPresentationMode) {
                 v.webkitSetPresentationMode('picture-in-picture');
                 togglePanel(false);
+            } else {
+                showToast('当前浏览器不支持画中画');
             }
         });
 
