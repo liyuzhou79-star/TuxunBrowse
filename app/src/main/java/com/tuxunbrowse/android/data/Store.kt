@@ -163,6 +163,25 @@ fun keptHistoryAfterClear(items: List<HistoryItem>, cutoff: Long): List<HistoryI
     items.filter { !isInClearRange(it.time, cutoff) }
 
 /**
+ * The history screen's bucket label for an entry whose local
+ * date is [date], relative to [today] (both in the device's own
+ * time zone — the screen converts with ZoneId.systemDefault()).
+ * A date AFTER today lands in "今天", not "更早" (v0.272.0
+ * time-presentation audit): visits are stamped with the wall
+ * clock, so if the clock was set ahead while browsing and later
+ * corrected, those entries carry future dates while being the
+ * newest rows the user has — the old equality-only rule sent
+ * every future date to the bottom bucket and labelled the
+ * newest entries as the oldest ones.
+ */
+fun historyBucketLabel(date: java.time.LocalDate, today: java.time.LocalDate): String =
+    when {
+        !date.isBefore(today) -> "今天"
+        date == today.minusDays(1) -> "昨天"
+        else -> "更早"
+    }
+
+/**
  * The four stored lists the startup effect parses off the main
  * thread (v0.28.0, folders added v0.79.0). Bundled into one value
  * so the background load is a single call.

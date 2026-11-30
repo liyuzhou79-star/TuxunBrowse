@@ -302,6 +302,7 @@ import com.tuxunbrowse.android.data.upgradeToHttps
 import com.tuxunbrowse.android.data.downgradeToHttp
 import com.tuxunbrowse.android.data.HistoryClearRange
 import com.tuxunbrowse.android.data.countHistoryInClearRange
+import com.tuxunbrowse.android.data.historyBucketLabel
 import com.tuxunbrowse.android.data.historyClearCutoff
 import com.tuxunbrowse.android.data.keptHistoryAfterClear
 import com.tuxunbrowse.android.engine.ALIVE_ENGINE_LIMIT
@@ -12597,15 +12598,14 @@ private fun HistoryScreen(
     }
     val zone = java.time.ZoneId.systemDefault()
     val today = java.time.LocalDate.now(zone)
-    val yesterday = today.minusDays(1)
     fun bucketOf(item: HistoryItem): String {
         val date = java.time.Instant.ofEpochMilli(item.time)
             .atZone(zone).toLocalDate()
-        return when {
-            date == today -> "今天"
-            date == yesterday -> "昨天"
-            else -> "更早"
-        }
+        // The label rule itself is the pure historyBucketLabel
+        // (v0.272.0): a future date — clock set ahead while
+        // browsing, corrected later — counts as "今天", never
+        // "更早".
+        return historyBucketLabel(date, today)
     }
     // Grouping is precomputed once per (filtered list, day) instead
     // of on every recomposition (v0.23.0): bucketOf converts each
