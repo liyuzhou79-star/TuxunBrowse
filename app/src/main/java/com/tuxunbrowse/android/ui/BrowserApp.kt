@@ -13556,10 +13556,20 @@ private fun readDownloadEntries(
                 }
                 val total = c.getLong(totalIdx)
                 val done = c.getLong(doneIdx)
+                // One size format for the whole downloads
+                // screen (v0.270.0 tab/download audit): the
+                // system rows used to print raw integer KB
+                // while the Gecko rows went through
+                // formatStorageSize, so a GB-sized system
+                // download showed as a huge KB number on the
+                // same screen that formats its neighbour rows
+                // as GB. Both halves now share the one
+                // formatter.
                 val sizeText = if (total > 0) {
-                    "${done / 1024} KB / ${total / 1024} KB"
+                    "${formatStorageSize(done)} / " +
+                        formatStorageSize(total)
                 } else {
-                    "${done / 1024} KB"
+                    formatStorageSize(done)
                 }
                 val rowId = c.getLong(idIdx)
                 loaded.add(
