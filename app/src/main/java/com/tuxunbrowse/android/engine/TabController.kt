@@ -3282,7 +3282,39 @@ class BrowserTab(
                         cv: WebView,
                         request: WebResourceRequest
                     ): Boolean {
-                        forward(request.url?.toString())
+                        val target = request.url?.toString()
+                        // Special links (v0.268.0): the same rule
+                        // as the main client below. forward() only
+                        // accepts http targets, so a popup whose
+                        // target is a tel:/mailto:/intent: link
+                        // used to be cancelled here with nothing
+                        // dispatched and no word to the user —
+                        // while the same tap in a normal tab goes
+                        // through the shared dispatcher. Mirror it:
+                        // a real gesture dispatches (an http(s)
+                        // fallback the dispatcher returns is
+                        // forwarded like any other popup target,
+                        // into a real new tab); without a gesture
+                        // the navigation is simply cancelled, so a
+                        // page cannot pop another app open through
+                        // a popup either. (Dormant today like the
+                        // rest of this child — the create-window
+                        // gate stays off — but kept at parity for
+                        // the day it opens, same as the v0.252.0
+                        // death guard above.)
+                        if (target != null && request.isForMainFrame &&
+                            isSpecialLinkUrl(target)
+                        ) {
+                            if (request.hasGesture()) {
+                                val fallback =
+                                    dispatchSpecialLink(cv.context, target)
+                                if (fallback != null) {
+                                    forward(fallback)
+                                }
+                            }
+                            return true
+                        }
+                        forward(target)
                         return true
                     }
 
@@ -5793,8 +5825,22 @@ fun dispatchSpecialLink(context: Context, url: String): String? {
             ) {
                 return data.toString()
             }
-            toast("这个链接需要用其他应用打开，已为你尝试")
-            startExternal(parsed, "没有找到能打开这个链接的应用")
+            // Exactly one word to the user (v0.268.0): this
+            // branch used to toast "已为你尝试" first and let
+            // startExternal toast "没有找到…" on failure, so a
+            // failed hand-out announced an attempt and its
+            // failure as two queued messages. Inline the launch
+            // so success and failure each get their single,
+            // accurate line.
+            try {
+                parsed.addFlags(
+                    android.content.Intent.FLAG_ACTIVITY_NEW_TASK
+                )
+                context.startActivity(parsed)
+                toast("这个链接需要用其他应用打开，已为你尝试")
+            } catch (t: Throwable) {
+                toast("没有找到能打开这个链接的应用")
+            }
         }
     }
     return null
