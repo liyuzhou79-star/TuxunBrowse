@@ -116,12 +116,14 @@ class DownloadOriginsTest {
         assertTrue(retry.contains("downloadCookie(source, it.storageName)"))
         // And the retried record inherits the origin.
         assertTrue(retry.contains("recordDownloadOrigin(newId, origin)"))
-        // The recorder helper exists once and both fingerprint
-        // download entry points (download listener, direct-link
-        // intercept) call it: three occurrences of the name in
-        // total — declaration plus two call sites.
+        // The recorder helper exists once and every fingerprint
+        // download entry point calls it: four occurrences of the
+        // name in total — declaration plus three call sites
+        // (download listener, direct-link intercept, and the
+        // long-press save-image action, which joined the shared
+        // dispatch in v0.241.0).
         assertEquals(
-            3,
+            4,
             app.split("recordDownloadOriginIfFingerprint(").size - 1
         )
         val engine = source(
