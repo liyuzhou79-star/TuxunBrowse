@@ -2539,6 +2539,14 @@ fun BrowserApp(
 
     /** Enter fingerprint mode (from 设置 → 隐私与数据 → 指纹模式). */
     fun enterFingerprintMode() {
+        // Legacy jar owner settlement (v0.242.0): attribute
+        // the pre-v0.198 single jar to the combination
+        // persisted at this moment — mode entry precedes
+        // every in-mode profile switch, and the first
+        // fingerprint WebView may only be created much
+        // later, after switches reachable from the native
+        // home page (see Store.settleFingerprintStorageOwner).
+        store.settleFingerprintStorageOwner()
         if (fpTabs.isEmpty()) newFpTab()
         fingerprintMode = true
         screen = Screen.BROWSER
@@ -2557,6 +2565,9 @@ fun BrowserApp(
      * mode last showed.
      */
     fun enterFingerprintModeWithNewTab() {
+        // Same entry settlement as enterFingerprintMode
+        // (v0.242.0): before the new tab, before any switch.
+        store.settleFingerprintStorageOwner()
         newFpTab()
         fingerprintMode = true
         screen = Screen.BROWSER

@@ -1140,6 +1140,30 @@ fun restoredActiveIndex(
     }
 }
 
+/**
+ * The write-once settlement of the pre-v0.198 single jar's
+ * owner (v0.242.0), as a pure decision so the generational
+ * contract is unit-testable: given the recorded owner (null
+ * = never settled), whether the legacy jar exists on disk,
+ * and the combination key it should be attributed to,
+ * returns the value to persist — the combination key when
+ * the jar exists, "" (recorded as none) when it does not —
+ * or null when the settlement must not run because it has
+ * already been recorded. The settlement's correctness rests
+ * entirely on WHICH combination key the caller passes: it
+ * must be the selection persisted before any post-upgrade
+ * switch, which is why the call sites are mode entry and
+ * the storage-name backstop, never a switch path.
+ */
+fun legacyOwnerSettlement(
+    recordedOwner: String?,
+    legacyJarExists: Boolean,
+    comboKey: String
+): String? {
+    if (recordedOwner != null) return null
+    return if (legacyJarExists) comboKey else ""
+}
+
 /** Local persistence: engine choices, search engine, compat sites, bookmarks, history. */
 class Store(private val context: Context) {
     private val prefs: SharedPreferences =
@@ -1500,14 +1524,10 @@ class Store(private val context: Context) {
 
     /**
      * The WebView storage profile name for the live
-     * combination (v0.198.0). The first call after the
-     * per-combination upgrade also settles the legacy jar's
-     * owner: if the v0.196.0 single jar exists, the
-     * combination selected at that moment — the only identity
-     * the mode had ever presented — is recorded as its owner
-     * and keeps binding it, so its logins survive untouched.
-     * The decision is written once and never revisited; with
-     * no legacy jar the owner is recorded as none.
+     * combination (v0.198.0). The legacy jar's owner is
+     * settled by [settleFingerprintStorageOwner] — eagerly at
+     * mode entry since v0.242.0, and here as the backstop for
+     * any path that reaches a storage name first.
      */
     fun fingerprintStorageName(): String {
         val resolved = resolvedFingerprint()
@@ -1521,26 +1541,61 @@ class Store(private val context: Context) {
             return com.tuxunbrowse.android.engine.FpStorageNames
                 .nameForSeeded(regionId, deviceId, seed)
         }
-        var owner = safeString(KEY_FP_STORAGE_OWNER, null)
-        if (owner == null) {
-            owner = if (
-                com.tuxunbrowse.android.engine.FpStorage
-                    .legacyProfileExists()
-            ) {
-                com.tuxunbrowse.android.engine.FpStorageNames
-                    .keyOf(regionId, deviceId)
-            } else {
-                ""
-            }
-            prefs.edit()
-                .putString(KEY_FP_STORAGE_OWNER, owner)
-                .apply()
-        }
+        settleFingerprintStorageOwner()
+        val owner = safeString(KEY_FP_STORAGE_OWNER, null) ?: ""
         return com.tuxunbrowse.android.engine.FpStorageNames
             .nameFor(
                 regionId, deviceId,
                 owner.ifEmpty { null }
             )
+    }
+
+    /**
+     * Settle the legacy jar's owner from the selection as
+     * persisted at this moment (v0.198.0; eager since
+     * v0.242.0). If the v0.196.0 single jar exists, the
+     * combination it is attributed to — the only identity the
+     * mode had ever presented before per-combination jars —
+     * is recorded as its owner and keeps binding it, so its
+     * logins survive untouched. The decision is written once
+     * and never revisited; with no legacy jar the owner is
+     * recorded as none.
+     *
+     * Why eager (v0.242.0 generational audit): the settlement
+     * used to ride on the first [fingerprintStorageName]
+     * call, which happens when a fingerprint tab's WebView
+     * is created — but the fingerprint home is a native page
+     * that creates no WebView, and every profile switch
+     * (picker, saved entry, random-device reset) is reachable
+     * from that home page first. A user who upgraded straight
+     * from the single-jar era and switched combinations
+     * before opening any page would have had the legacy jar
+     * attributed to the SWITCHED combination: the old
+     * persona's logins surfacing under a different persona,
+     * and the original combination starting empty. Mode entry
+     * precedes every switch path (both entry points call
+     * this before anything else), and at first entry after
+     * the upgrade the persisted selection is still the
+     * pre-upgrade one, so settling here attributes the jar
+     * to the combination it actually belongs to.
+     */
+    fun settleFingerprintStorageOwner() {
+        val recorded = safeString(KEY_FP_STORAGE_OWNER, null)
+        if (recorded != null) return
+        val resolved = resolvedFingerprint()
+        val owner = legacyOwnerSettlement(
+            recorded,
+            com.tuxunbrowse.android.engine.FpStorage
+                .legacyProfileExists(),
+            com.tuxunbrowse.android.engine.FpStorageNames
+                .keyOf(
+                    resolved.profile.regionId,
+                    resolved.device.id
+                )
+        ) ?: return
+        prefs.edit()
+            .putString(KEY_FP_STORAGE_OWNER, owner)
+            .apply()
     }
 
     /**
