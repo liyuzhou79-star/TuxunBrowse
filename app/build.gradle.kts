@@ -12,8 +12,8 @@ android {
         applicationId = "com.tuxunbrowse.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 253
-        versionName = "0.252.0"
+        versionCode = 254
+        versionName = "0.253.0"
         // GeckoView pushes the method count past 64k in debug builds.
         multiDexEnabled = true
     }

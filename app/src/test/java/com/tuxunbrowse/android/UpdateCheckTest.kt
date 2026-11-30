@@ -32,6 +32,16 @@ class CompareVersionBoundaryTest {
     }
 
     @Test
+    fun fourDigitSegmentBeatsThreeDigit() {
+        // The v0.253.0 sweep's named samples: the width change
+        // in the other direction, one segment up.
+        assertTrue(compareVersionNames("0.252.0", "0.1000.0") < 0)
+        assertTrue(compareVersionNames("0.1000.0", "0.252.0") > 0)
+        assertTrue(compareVersionNames("0.9", "0.10") < 0)
+        assertTrue(compareVersionNames("0.10", "0.9") > 0)
+    }
+
+    @Test
     fun currentVersionEqualsItself() {
         assertEquals(0, compareVersionNames("0.119.0", "0.119.0"))
         assertEquals(0, compareVersionNames("v0.119.0", "0.119.0"))
@@ -82,6 +92,25 @@ class PickLatestReleaseTest {
             )
         )
         assertEquals("v0.118.0" to "https://example.com/118", picked)
+    }
+
+    @Test
+    fun highestWinsWhereverItSitsInThePage() {
+        // The check reads one API page (per_page=5, newest
+        // created first). The highest version is not guaranteed
+        // the first row — an older release re-created later
+        // would sit above it — so the pick must scan the whole
+        // page numerically, never trust the order.
+        val picked = pickLatestRelease(
+            listOf(
+                "v0.200.0" to "u200",
+                "v0.252.0" to "u252",
+                "v0.249.0" to "u249",
+                "v0.100.0" to "u100",
+                "v0.99.0" to "u99"
+            )
+        )
+        assertEquals("v0.252.0" to "u252", picked)
     }
 
     @Test

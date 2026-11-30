@@ -19907,13 +19907,19 @@ private fun SettingsScreen(
                 // connection hanging until the system reaped it.
                 //
                 // The source is the releases LIST, never the
-                // /releases/latest endpoint (v0.119.0 audit): every
-                // release in this repo is a prerelease, and GitHub's
-                // "latest" only ever names a non-prerelease release —
-                // against this repo it answers 404 (verified against
-                // the live API), so a check built on it could never
-                // find anything. The list includes prereleases; the
-                // highest version in it wins via pickLatestRelease.
+                // /releases/latest endpoint: "latest" only ever
+                // names the newest non-prerelease release, so a
+                // check built on it would go blind the day a
+                // release is published as a prerelease. The list
+                // is read the same way whatever the flags say,
+                // and the highest version in it wins via
+                // pickLatestRelease. (The v0.119.0 audit built
+                // this on the then-true premise that every
+                // release here was a prerelease and /latest
+                // answered 404; the repo publishes full releases
+                // now — re-verified against the live API in the
+                // v0.253.0 audit — and the list stays because it
+                // depends on neither fact.)
                 // The version compared is tag_name, never the
                 // release title (titles carry extra words, e.g.
                 // "v0.118.0 测试版").
