@@ -1,5 +1,6 @@
 package com.tuxunbrowse.android
 
+import com.tuxunbrowse.android.data.GECKOVIEW_VERSION
 import com.tuxunbrowse.android.engine.FingerprintProfiles
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -78,6 +79,30 @@ class DocsConsistencyTest {
             "benchmark storage note must cap the library at " +
                 "$expected (derived from FingerprintProfiles)",
             benchmark.contains(expected)
+        )
+    }
+
+    @Test
+    fun diagnosticsGeckoVersionMatchesTheShippedDependency() {
+        // The diagnostics card's GeckoView row is the one value
+        // on the About page that is NOT read live: it restates
+        // the dependency version as a hand-kept constant
+        // (GECKOVIEW_VERSION in Store.kt), because the running
+        // app has no PackageManager-style read for its own
+        // bundled engine. Hand-kept pairs drift exactly the way
+        // the README numbers did before this file existed, so
+        // the pair is pinned here: bump the dependency without
+        // the constant (or the reverse) and CI says which side.
+        val gradle = locateUpwards("app/build.gradle.kts").readText()
+        val m = Regex(
+            """org\.mozilla\.geckoview:geckoview:([0-9.]+)"""
+        ).find(gradle)
+        val dependency = m?.groupValues?.get(1)
+            ?: error("geckoview dependency not found in build.gradle.kts")
+        assertEquals(
+            "GECKOVIEW_VERSION (diagnostics card) must equal the " +
+                "shipped geckoview dependency version",
+            dependency, GECKOVIEW_VERSION
         )
     }
 

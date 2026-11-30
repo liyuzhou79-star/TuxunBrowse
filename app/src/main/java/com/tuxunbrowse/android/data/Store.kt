@@ -501,7 +501,8 @@ fun dirSizeBytes(file: java.io.File?): Long? {
  * version string of the org.mozilla.geckoview dependency in
  * app/build.gradle.kts, named here so the diagnostics card and the
  * build file have one agreed value to point at — when the
- * dependency is bumped, this constant must be bumped with it.
+ * dependency is bumped, this constant must be bumped with it
+ * (DocsConsistencyTest pins the pair, so a one-sided bump fails CI).
  */
 const val GECKOVIEW_VERSION = "132.0.20241110192737"
 

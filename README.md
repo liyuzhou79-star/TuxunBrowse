@@ -6,7 +6,7 @@
 
 打开就是网页：没有信息流，没有推送，没有广告。普通浏览有火狐和系统 WebView 两个内核；想让网站看到另一台「手机」时，进指纹模式，地区、机型、语言、时区、定位、显卡参数整套换掉，还能按组合分开存登录、绑代理。
 
-![Android v0.254.0](https://img.shields.io/badge/Android-v0.254.0-3DDC84) ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84) ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF) ![GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
+![Android v0.255.0](https://img.shields.io/badge/Android-v0.255.0-3DDC84) ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84) ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF) ![GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
 ![Downloads](https://img.shields.io/github/downloads/liyuzhou79-star/TuxunBrowse/total) ![Build status](https://img.shields.io/github/actions/workflow/status/liyuzhou79-star/TuxunBrowse/build-debug.yaml?branch=main&label=build) ![Last commit](https://img.shields.io/github/last-commit/liyuzhou79-star/TuxunBrowse)
 
 [下载最新版](https://github.com/liyuzhou79-star/TuxunBrowse/releases/latest) · 这是什么 · 快速上手 · 功能总览 · 指纹模式 · 已知限制 · 参与贡献
@@ -34,7 +34,7 @@ TuxunBrowse 是一个完全开源（GPL-3.0）的 Android 浏览器，和大多�
 
 ## 下载
 
-到 [Releases](https://github.com/liyuzhou79-star/TuxunBrowse/releases) 打开最新发布页下载。当前最新版：[v0.254.0](https://github.com/liyuzhou79-star/TuxunBrowse/releases/tag/v0.254.0)（测试包）。
+到 [Releases](https://github.com/liyuzhou79-star/TuxunBrowse/releases) 打开最新发布页下载。当前最新版：[v0.255.0](https://github.com/liyuzhou79-star/TuxunBrowse/releases/tag/v0.255.0)（测试包）。
 
 | 文件 | 包名 | 适合 |
 | --- | --- | --- |
