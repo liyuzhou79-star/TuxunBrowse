@@ -2098,28 +2098,65 @@ object FingerprintScript {
     // public dataset describes that jitter's distribution,
     // and inventing one would be fabrication, so the
     // periodicity stays as the known limit of this face.
+    // Background economy (v0.233.0 startup/memory audit):
+    // the tick used to run at full rate in EVERY alive
+    // fingerprint WebView — up to the fingerprint group's
+    // own engine cap of 6 — constructing up to three event
+    // objects 20 times a second even on pages that never
+    // registered a single sensor listener, and even while
+    // the page was not visible (a non-active tab whose
+    // engine stays alive). Neither case is observable by
+    // the page, and neither matches the real engine: Chrome
+    // serves sensor events only to the visible page, and a
+    // stream nobody listens to has no audience to notice a
+    // pause — a listener registered later simply starts
+    // receiving from the next served tick, exactly as with
+    // a real sensor pipeline. So the tick now serves only
+    // when the document is visible AND at least one of the
+    // three types has an audience (a registered listener
+    // or an on* handler); the phase counter pauses with
+    // the stream, so the story resumes where it left off
+    // instead of jumping. Visible pages with listeners —
+    // the only case a page (or the self-check probe) can
+    // measure — see the identical 50 ms stream as before.
     setInterval(function () {
+      if (document.hidden) return;
+      var wantOrientation =
+        listeners.deviceorientation.length > 0 ||
+        propHandlers.deviceorientation !== null;
+      var wantAbsolute =
+        listeners.deviceorientationabsolute.length > 0 ||
+        propHandlers.deviceorientationabsolute !== null;
+      var wantMotion =
+        listeners.devicemotion.length > 0 ||
+        propHandlers.devicemotion !== null;
+      if (!wantOrientation && !wantAbsolute && !wantMotion) return;
       tick++;
       var beta = betaBase + Math.sin(tick / 18) * 0.6;
       var gamma = gammaBase + Math.cos(tick / 26) * 0.5;
-      if (window.DeviceOrientationEvent) {
+      if (window.DeviceOrientationEvent &&
+        (wantOrientation || wantAbsolute)) {
         var alphaNow = (alphaBase + tick * 0.01) % 360;
-        dispatch('deviceorientation',
-          new DeviceOrientationEvent('deviceorientation', {
-            alpha: alphaNow,
-            beta: beta, gamma: gamma, absolute: false
-          }));
+        if (wantOrientation) {
+          dispatch('deviceorientation',
+            new DeviceOrientationEvent('deviceorientation', {
+              alpha: alphaNow,
+              beta: beta, gamma: gamma, absolute: false
+            }));
+        }
         // The absolute twin (v0.210.0): same held phone,
         // same angles — only the reference frame differs,
         // exactly as Chrome serves the pair on Android.
-        dispatch('deviceorientationabsolute',
-          new DeviceOrientationEvent(
-            'deviceorientationabsolute', {
-              alpha: alphaNow,
-              beta: beta, gamma: gamma, absolute: true
-            }));
+        if (wantAbsolute) {
+          dispatch('deviceorientationabsolute',
+            new DeviceOrientationEvent(
+              'deviceorientationabsolute', {
+                alpha: alphaNow,
+                beta: beta, gamma: gamma, absolute: true
+              }));
+        }
       }
-      if (window.DeviceMotionEvent) {
+      if (window.DeviceMotionEvent && wantMotion) {
         var br = beta * Math.PI / 180;
         var gr = gamma * Math.PI / 180;
         dispatch('devicemotion',

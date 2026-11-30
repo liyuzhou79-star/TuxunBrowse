@@ -503,6 +503,36 @@ class FingerprintScriptTest {
     }
 
     @Test
+    fun sensorStreamPausesWithoutAudienceOrVisibility() {
+        // v0.233.0 (startup/memory audit): the synthetic sensor
+        // stream used to tick at 50 ms in every alive fingerprint
+        // WebView whether or not the page was visible or anyone
+        // was listening. The tick now serves only a visible
+        // document with at least one type audience (registered
+        // listener or on* handler). Behaviour verified against
+        // the real payload in scratch/fp_audit_37 (14 checks:
+        // hidden pause, per-type gating, stream shape intact).
+        val payload = FingerprintScript.payload(
+            FingerprintProfiles.resolve("JP", null)
+        )
+        assertTrue(payload.contains("if (document.hidden) return;"))
+        assertTrue(payload.contains(
+            "listeners.deviceorientation.length > 0"))
+        assertTrue(payload.contains(
+            "listeners.deviceorientationabsolute.length > 0"))
+        assertTrue(payload.contains(
+            "listeners.devicemotion.length > 0"))
+        assertTrue(payload.contains(
+            "propHandlers.deviceorientation !== null"))
+        assertTrue(payload.contains(
+            "if (!wantOrientation && !wantAbsolute && !wantMotion) return;"))
+        // The stream itself is unchanged for a visible page
+        // with an audience: same cadence, same interval field.
+        assertTrue(payload.contains("}, 50);"))
+        assertTrue(payload.contains("interval: 50"))
+    }
+
+    @Test
     fun payloadCoversTheColdSurfaces() {
         // v0.210.0: downlinkMax joins the connection story,
         // the absolute orientation type joins the sensor
