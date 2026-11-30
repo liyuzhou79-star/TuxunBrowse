@@ -30,6 +30,12 @@ import java.io.File
  *    and the cancel button were clipped with no way to reach
  *    them. It now uses the proxy dialog's cap
  *    (heightIn 420 dp + verticalScroll).
+ *
+ * 3. Touch targets (v0.277.0): no IconButton may carry a raw
+ *    Modifier.size pin (the tab-card close buttons sat at
+ *    32 dp), and the normal shell's new-tab seat — the one
+ *    toolbar seat that was a raw 40 dp clickable box — must
+ *    expand through expandedTouchTarget like its siblings.
  */
 class AccessibilityRescanTest {
 
@@ -78,6 +84,61 @@ class AccessibilityRescanTest {
         assertTrue(
             "protection switches must name themselves after the row",
             "contentDescription = row.first" in tail
+        )
+    }
+
+    @Test
+    fun iconButtonsNeverCarryARawSizePin() {
+        // Touch targets (v0.277.0): a raw Modifier.size pin on
+        // an IconButton shrinks its hit area to the pin (the
+        // two tab-card close buttons sat at 32 dp). Small
+        // toolbar/pill buttons must go through
+        // expandedTouchTarget so the glyph box stays small
+        // but the target stays 48 dp.
+        val lines = browserAppLines()
+        val sites = lines.indices.filter { "IconButton(" in lines[it] }
+        assertTrue("no IconButton sites found", sites.isNotEmpty())
+        val pinned = mutableListOf<Int>()
+        for (i in sites) {
+            // Only the button's own parameter list counts —
+            // a size pin on the glyph Icon inside the content
+            // lambda is the bottom bar's established shape.
+            // The parameter list ends where the parenthesis
+            // depth first returns to zero.
+            val end = minOf(lines.size, i + 10)
+            var depth = 0
+            var raw = false
+            for (j in i until end) {
+                if ("Modifier.size(" in lines[j]) raw = true
+                depth += lines[j].count { it == '(' }
+                depth -= lines[j].count { it == ')' }
+                if (depth == 0) break
+            }
+            if (raw) pinned += i + 1
+        }
+        assertTrue(
+            "IconButtons with a raw size pin at lines $pinned",
+            pinned.isEmpty()
+        )
+    }
+
+    @Test
+    fun newTabSeatExpandsItsTouchTarget() {
+        // The normal shell's new-tab seat (v0.277.0): the one
+        // toolbar seat that was a raw 40 dp combinedClickable
+        // box while every sibling seat — and the fingerprint
+        // shell's new-tab IconButton — expands to 48 dp.
+        val lines = browserAppLines()
+        val click = lines.indexOfFirst {
+            "onClick = onNewTab," in it
+        }
+        assertTrue("new-tab seat not found", click >= 0)
+        val window = lines.subList(
+            maxOf(0, click - 12), click
+        ).joinToString("\n")
+        assertTrue(
+            "new-tab seat must expand its touch target to 48 dp",
+            "expandedTouchTarget(40.dp, 48.dp)" in window
         )
     }
 

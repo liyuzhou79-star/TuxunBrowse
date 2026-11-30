@@ -9094,8 +9094,15 @@ private fun BrowserScreen(
                 }
                 Box {
                     Box(
+                        // Touch target (v0.277.0 accessibility
+                        // pass): this seat was the toolbar's only
+                        // raw 40 dp hit area — every sibling seat
+                        // (and the fingerprint shell's new-tab
+                        // button) lays out at 40 dp through
+                        // expandedTouchTarget with a full 48 dp
+                        // target, as ToolbarSpec prescribes.
                         modifier = Modifier
-                            .size(40.dp)
+                            .expandedTouchTarget(40.dp, 48.dp)
                             .combinedClickable(
                                 onClick = onNewTab,
                                 onLongClick = {
@@ -10894,7 +10901,14 @@ private fun BrowserScreen(
                                 } else {
                                     IconButton(
                                         onClick = { onCloseTab(tab) },
-                                        modifier = Modifier.size(32.dp)
+                                        // 48 dp target behind the
+                                        // 32 dp glyph box (v0.277.0,
+                                        // same shape as the pill's
+                                        // inner icon buttons).
+                                        modifier = Modifier
+                                            .expandedTouchTarget(
+                                                32.dp, 48.dp
+                                            )
                                     ) {
                                         Icon(
                                             Icons.Filled.Close,
@@ -16679,7 +16693,14 @@ private fun FingerprintShell(
                                 )
                                 IconButton(
                                     onClick = { onCloseTab(tab) },
-                                    modifier = Modifier.size(32.dp)
+                                    // 48 dp target behind the
+                                    // 32 dp glyph box (v0.277.0,
+                                    // same shape as the pill's
+                                    // inner icon buttons).
+                                    modifier = Modifier
+                                        .expandedTouchTarget(
+                                            32.dp, 48.dp
+                                        )
                                 ) {
                                     Icon(
                                         Icons.Filled.Close,
