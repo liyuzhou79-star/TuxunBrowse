@@ -15803,8 +15803,9 @@ private fun FingerprintShell(
             // Unified toolbar row (v0.187.0): the same
             // order and numbers as the normal shell — home,
             // pill, engine switch, new tab, tab count, menu —
-            // on a 56dp row with 48dp targets and the pill at
-            // weight(1f). The mode's allowed differences: the
+            // on the shared ToolbarSpec row (52dp, tightened
+            // from 56 in v0.193.0) with 48dp targets and the
+            // pill at weight(1f). The mode's allowed differences: the
             // engine-switch seat is present but greyed (the
             // mode is WebView-only; tapping it explains the
             // conflict instead of switching), and the pill's
