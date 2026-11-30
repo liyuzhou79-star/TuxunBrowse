@@ -6658,8 +6658,14 @@ fun BrowserApp(
                                 singleLine = true,
                                 // Enter moves on to the password
                                 // field instead of doing nothing
-                                // (v0.83.0 input audit).
+                                // (v0.83.0 input audit). No
+                                // auto-correct (v0.276.0): a user
+                                // name is an identifier, the same
+                                // rule as the address bar and the
+                                // proxy host — the IME must not
+                                // "fix" it into a dictionary word.
                                 keyboardOptions = KeyboardOptions(
+                                    autoCorrectEnabled = false,
                                     imeAction = ImeAction.Next
                                 ),
                                 keyboardActions = KeyboardActions(
@@ -19692,8 +19698,20 @@ private fun FingerprintHome(
             mutableStateOf(proxyConfig.enabled)
         }
         val port = portText.toIntOrNull()
-        val valid = host.isNotBlank() && port != null &&
-            port in 1..65535
+        // The host is cleaned before it is judged or saved
+        // (v0.276.0 input rescan): a proxy address is usually
+        // pasted out of a note or a message, trailing blanks
+        // and line breaks included, and the raw text used to
+        // be saved as-is — the proxy rule built from it never
+        // matched, so the proxy silently did nothing until a
+        // cold start re-read the stored copy, whose load path
+        // has trimmed all along (FpProxy.fromJson). A host
+        // with blanks inside can never be a host at all, so
+        // it fails validity here instead of saving broken.
+        val cleanHost = host.trim()
+        val valid = cleanHost.isNotBlank() &&
+            !cleanHost.any { it.isWhitespace() } &&
+            port != null && port in 1..65535
         // Autofocus on open (v0.251.0 focus rescan): every
         // other input dialog in the app opens with its first
         // field focused and the keyboard up — the JS prompt,
@@ -19714,7 +19732,7 @@ private fun FingerprintHome(
                     .FpProxyConfig(
                         enabled = enabled,
                         scheme = scheme,
-                        host = host,
+                        host = cleanHost,
                         port = port ?: 0
                     )
             )
