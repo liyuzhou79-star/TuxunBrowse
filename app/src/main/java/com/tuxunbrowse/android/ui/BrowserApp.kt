@@ -1858,10 +1858,12 @@ fun BrowserApp(
                 // page the tap happened on (the tab has not moved).
                 val fileName = resolveDownloadFileName(target, null, null)
                 var enqueuedId: Long? = null
+                var systemFallbackRan = false
                 downloadWithMode(
                     target, fileName,
                     fromIncognito = created?.incognito == true
                 ) {
+                    systemFallbackRan = true
                     enqueuedId = startSystemDownload(
                         context, target, pageUserAgent(created), null, null,
                         referer = created?.url,
@@ -1879,10 +1881,27 @@ fun BrowserApp(
                 recordDownloadOriginIfFingerprint(
                     fingerprint, enqueuedId
                 )
-                android.widget.Toast.makeText(
-                    context, "已开始下载 $fileName",
-                    android.widget.Toast.LENGTH_SHORT
-                ).show()
+                // Feedback honesty (v0.237.0 download audit):
+                // startSystemDownload reports its own outcome — a
+                // success toast naming the file, or a failure toast
+                // when the enqueue threw. The one dispatch branch
+                // with no voice of its own is a successful share to
+                // TuxunDown (the fallback never ran), so only that
+                // branch speaks here. Before this, the toast below
+                // fired unconditionally: a failed system enqueue was
+                // followed by a false "已开始下载", and a successful
+                // one by a duplicate announcement.
+                if (!systemFallbackRan &&
+                    store.downloadMode ==
+                    com.tuxunbrowse.android.data.DownloadMode.TUXUNDOWN &&
+                    (target.startsWith("http://") ||
+                        target.startsWith("https://"))
+                ) {
+                    android.widget.Toast.makeText(
+                        context, "已开始下载 $fileName",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
             },
             isAdHideSlotsEnabled = { store.adBlockEnabled },
             // The lifetime counter is persisted (and backed
@@ -13036,6 +13055,29 @@ private fun downloadPausedReasonText(reason: Int): String = when (reason) {
     else -> "原因码 $reason"
 }
 
+/**
+ * Body text of the single-record delete confirmation, worded by
+ * the record's status (v0.237.0 download audit). The delete button
+ * renders for every status, but only a completed record has a
+ * finished file to lose: deleting an in-progress record cancels
+ * the download (DownloadManager.remove stops it and drops the
+ * partial file), and a failed record may have no file at all.
+ * The bulk-clear dialogs already worded their scopes this way;
+ * the single-delete dialog claimed a completed file for all
+ * three cases until now.
+ */
+fun downloadDeleteDialogText(title: String, status: Int): String =
+    when (status) {
+        android.app.DownloadManager.STATUS_SUCCESSFUL ->
+            "「$title」的记录会被删掉，已经下载好的文件也会一起从下载文件夹里删掉，没法恢复。"
+        android.app.DownloadManager.STATUS_FAILED ->
+            "「$title」的记录会被删掉，没法恢复；" +
+                "如果留有没下完的文件，也会一起删掉。"
+        else ->
+            "「$title」还在下载中，删掉这条记录会取消这个下载，" +
+                "未完成的文件会被删掉，没法恢复。"
+    }
+
 /** Plain-language text for a failed download's reason code. */
 private fun downloadFailedReasonText(reason: Int): String = when (reason) {
     android.app.DownloadManager.ERROR_UNKNOWN -> "未知错误"
@@ -13356,7 +13398,11 @@ private fun DownloadsScreen(
                         .heightIn(max = 360.dp)
                         .verticalScroll(rememberScrollState())
                 ) {
-                    Text("「${toDeleteEntry.title}」的记录会被删掉，已经下载好的文件也会一起从下载文件夹里删掉，没法恢复。")
+                    Text(
+                        downloadDeleteDialogText(
+                            toDeleteEntry.title, toDeleteEntry.status
+                        )
+                    )
                 }
             },
             confirmButton = {

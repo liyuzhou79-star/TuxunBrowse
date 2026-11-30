@@ -4513,11 +4513,16 @@ fun saveGeckoDownload(
                     // not a downloaded file (redirect/error bodies
                     // can be empty); the pending entry is deleted
                     // below instead of staying behind as a 0 KB fake.
+                    // The one exception (v0.237.0 download audit): a
+                    // response that declared Content-Length: 0 IS a
+                    // complete zero-byte file — the system
+                    // downloader saves those fine, and this path
+                    // used to fail them every time.
                     var copied = -1L
                     resolver.openOutputStream(dest)?.use { out ->
                         copied = copyDownloadBody(body, out, downloadId)
                     }
-                    if (copied > 0) {
+                    if (copied > 0 || (copied == 0L && totalBytes == 0L)) {
                         copiedBytes = copied.toLong()
                         val done = android.content.ContentValues().apply {
                             put(android.provider.MediaStore.Downloads.IS_PENDING, 0)
@@ -4568,7 +4573,10 @@ fun saveGeckoDownload(
                 val copied = file.outputStream().use { out ->
                     copyDownloadBody(body, out, downloadId)
                 }
-                ok = copied > 0
+                // Same declared-zero exception as the MediaStore
+                // path above (v0.237.0): Content-Length: 0 means
+                // zero bytes is the whole file, not a failed copy.
+                ok = copied > 0 || (copied == 0L && totalBytes == 0L)
                 if (ok) {
                     copiedBytes = copied
                     savedName = file.name
