@@ -4995,14 +4995,17 @@ fun BrowserApp(
     // everywhere, plus a slight horizontal slide between the
     // Compose-only sub-pages. Going to or from the browser itself is
     // fade-only — sliding a native web view (above all Gecko's
-    // surface) would look broken. Durations stay in the 180–250 ms
-    // range with the standard FastOutSlowIn easing.
+    // surface) would look broken. Durations are Material 3
+    // duration tokens (v0.273.0 motion audit): the shared fade
+    // pair is 200 ms in (short4) / 150 ms out (short3), the
+    // sub-page slide is 250 ms in (medium1) / 200 ms out, all
+    // on the shared FastOutSlowIn easing.
     AnimatedContent(
         targetState = screen,
         transitionSpec = {
             if (initialState == Screen.BROWSER || targetState == Screen.BROWSER) {
-                fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
-                    fadeOut(tween(180, easing = FastOutSlowInEasing))
+                fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
+                    fadeOut(tween(150, easing = FastOutSlowInEasing))
             } else {
                 (fadeIn(tween(250, easing = FastOutSlowInEasing)) +
                     slideInHorizontally(
@@ -5033,15 +5036,15 @@ fun BrowserApp(
             // switch should feel like travelling, not like a
             // settings toggle. Fade-only, per the standing rule
             // for transitions that carry a native web view (see
-            // the screenTransition comment above) — 220/180 ms,
+            // the screenTransition comment above) — 200/150 ms,
             // standard easing.
             AnimatedContent(
                 targetState = fingerprintMode,
                 transitionSpec = {
-                    fadeIn(tween(220, easing = FastOutSlowInEasing))
+                    fadeIn(tween(200, easing = FastOutSlowInEasing))
                         .togetherWith(
                             fadeOut(
-                                tween(180, easing = FastOutSlowInEasing)
+                                tween(150, easing = FastOutSlowInEasing)
                             )
                         )
                 },
@@ -9362,10 +9365,10 @@ private fun BrowserScreen(
             AnimatedVisibility(
                 visible = clip != null && !clipDismissed && clip != activeTab?.url &&
                     activeTab?.incognito != true,
-                enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                    expandVertically(tween(220, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                    shrinkVertically(tween(180, easing = FastOutSlowInEasing))
+                enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                    expandVertically(tween(200, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                    shrinkVertically(tween(150, easing = FastOutSlowInEasing))
             ) {
             if (clip != null) {
                 Row(
@@ -9425,10 +9428,10 @@ private fun BrowserScreen(
             AnimatedVisibility(
                 visible = suggestions.isNotEmpty() ||
                     showSearchTail || showPasteRow,
-                enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                    expandVertically(tween(220, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                    shrinkVertically(tween(180, easing = FastOutSlowInEasing))
+                enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                    expandVertically(tween(200, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                    shrinkVertically(tween(150, easing = FastOutSlowInEasing))
             ) {
                 ElevatedCard(
                     modifier = Modifier
@@ -9548,10 +9551,10 @@ private fun BrowserScreen(
             }
             AnimatedVisibility(
                 visible = showFindBar && activeTab != null && !activeTab.isHome,
-                enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                    expandVertically(tween(220, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                    shrinkVertically(tween(180, easing = FastOutSlowInEasing))
+                enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                    expandVertically(tween(200, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                    shrinkVertically(tween(150, easing = FastOutSlowInEasing))
             ) {
                 Row(
                     modifier = Modifier
@@ -9650,8 +9653,8 @@ private fun BrowserScreen(
             AnimatedContent(
                 targetState = activeTab?.id,
                 transitionSpec = {
-                    fadeIn(tween(220, easing = FastOutSlowInEasing)) togetherWith
-                        fadeOut(tween(180, easing = FastOutSlowInEasing))
+                    fadeIn(tween(200, easing = FastOutSlowInEasing)) togetherWith
+                        fadeOut(tween(150, easing = FastOutSlowInEasing))
                 },
                 label = "tabContentTransition",
                 modifier = Modifier.fillMaxSize()
@@ -10635,15 +10638,15 @@ private fun BrowserScreen(
                             // Multi-select action row animation
                             // (v0.82.0 visual pass): the lazy-grid
                             // item fade in/out on the shared
-                            // 220/180ms spec instead of popping in.
+                            // 200/150ms spec instead of popping in.
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .animateItem(
                                     fadeInSpec = tween(
-                                        220, easing = FastOutSlowInEasing
+                                        200, easing = FastOutSlowInEasing
                                     ),
                                     fadeOutSpec = tween(
-                                        180, easing = FastOutSlowInEasing
+                                        150, easing = FastOutSlowInEasing
                                     )
                                 ),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -10723,7 +10726,7 @@ private fun BrowserScreen(
                     Box(
                         // Card enter / exit / placement animation
                         // (v0.131.0 tab-sheet audit): every other
-                        // long list got the shared 220/180ms
+                        // long list got the shared 200/150ms
                         // animateItem treatment in the v0.82.0 /
                         // v0.111.0 motion passes, but the tab cards
                         // themselves still popped in and out
@@ -10733,10 +10736,10 @@ private fun BrowserScreen(
                         // Same spec as the rest of the app.
                         modifier = Modifier.animateItem(
                             fadeInSpec = tween(
-                                220, easing = FastOutSlowInEasing
+                                200, easing = FastOutSlowInEasing
                             ),
                             fadeOutSpec = tween(
-                                180, easing = FastOutSlowInEasing
+                                150, easing = FastOutSlowInEasing
                             )
                         )
                     ) {
@@ -11099,14 +11102,14 @@ private fun BrowserScreen(
                             AnimatedVisibility(
                                 visible = showRecentClosed,
                                 enter = fadeIn(
-                                    tween(220, easing = FastOutSlowInEasing)
+                                    tween(200, easing = FastOutSlowInEasing)
                                 ) + expandVertically(
-                                    tween(220, easing = FastOutSlowInEasing)
+                                    tween(200, easing = FastOutSlowInEasing)
                                 ),
                                 exit = fadeOut(
-                                    tween(180, easing = FastOutSlowInEasing)
+                                    tween(150, easing = FastOutSlowInEasing)
                                 ) + shrinkVertically(
-                                    tween(180, easing = FastOutSlowInEasing)
+                                    tween(150, easing = FastOutSlowInEasing)
                                 )
                             ) {
                                 Column(modifier = Modifier.fillMaxWidth()) {
@@ -12220,17 +12223,17 @@ private fun BookmarksScreen(
                         // but this third multi-select bar still
                         // popped in instantly. Same LazyItem
                         // animateItem treatment as the tab sheet's
-                        // action row: fadeIn 220ms / fadeOut 180ms,
+                        // action row: fadeIn 200ms / fadeOut 150ms,
                         // FastOutSlowIn.
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 8.dp)
                             .animateItem(
                                 fadeInSpec = tween(
-                                    220, easing = FastOutSlowInEasing
+                                    200, easing = FastOutSlowInEasing
                                 ),
                                 fadeOutSpec = tween(
-                                    180, easing = FastOutSlowInEasing
+                                    150, easing = FastOutSlowInEasing
                                 )
                             )
                     ) {
@@ -13201,14 +13204,14 @@ private fun SniffScreen(
                 else -> {
                     // Multi-select bar animation (v0.82.0 visual
                     // pass): both header bars now arrive and leave
-                    // with the shared 220/180ms fade + expand/shrink
+                    // with the shared 200/150ms fade + expand/shrink
                     // instead of swapping instantly.
                     AnimatedVisibility(
                         visible = selectMode,
-                        enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                            expandVertically(tween(220, easing = FastOutSlowInEasing)),
-                        exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                            shrinkVertically(tween(180, easing = FastOutSlowInEasing))
+                        enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                            expandVertically(tween(200, easing = FastOutSlowInEasing)),
+                        exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                            shrinkVertically(tween(150, easing = FastOutSlowInEasing))
                     ) {
                     Column {
                         Row(
@@ -13279,10 +13282,10 @@ private fun SniffScreen(
                     }
                     AnimatedVisibility(
                         visible = !selectMode,
-                        enter = fadeIn(tween(220, easing = FastOutSlowInEasing)) +
-                            expandVertically(tween(220, easing = FastOutSlowInEasing)),
-                        exit = fadeOut(tween(180, easing = FastOutSlowInEasing)) +
-                            shrinkVertically(tween(180, easing = FastOutSlowInEasing))
+                        enter = fadeIn(tween(200, easing = FastOutSlowInEasing)) +
+                            expandVertically(tween(200, easing = FastOutSlowInEasing)),
+                        exit = fadeOut(tween(150, easing = FastOutSlowInEasing)) +
+                            shrinkVertically(tween(150, easing = FastOutSlowInEasing))
                     ) {
                         Row(
                             modifier = Modifier
@@ -14694,10 +14697,10 @@ private fun DownloadsScreen(
                             .padding(start = 16.dp, end = 8.dp, top = 16.dp)
                             .animateItem(
                                 fadeInSpec = tween(
-                                    220, easing = FastOutSlowInEasing
+                                    200, easing = FastOutSlowInEasing
                                 ),
                                 fadeOutSpec = tween(
-                                    180, easing = FastOutSlowInEasing
+                                    150, easing = FastOutSlowInEasing
                                 )
                             )
                     ) {
@@ -14800,10 +14803,10 @@ private fun DownloadsScreen(
                             .fillMaxWidth()
                             .animateItem(
                                 fadeInSpec = tween(
-                                    220, easing = FastOutSlowInEasing
+                                    200, easing = FastOutSlowInEasing
                                 ),
                                 fadeOutSpec = tween(
-                                    180, easing = FastOutSlowInEasing
+                                    150, easing = FastOutSlowInEasing
                                 )
                             )
                     )

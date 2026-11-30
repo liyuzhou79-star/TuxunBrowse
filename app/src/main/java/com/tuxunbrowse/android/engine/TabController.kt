@@ -2008,7 +2008,7 @@ class BrowserTab(
 
     /**
      * Same capture as [captureThumbnail], but deferred until after
-     * the tab-switch crossfade (220 ms) has finished: the switch-away
+     * the tab-switch crossfade (200 ms) has finished: the switch-away
      * call sites used to draw the outgoing WebView into a bitmap
      * synchronously in the very frame the fade starts, which could
      * stall the first transition frame. The capture is dropped if the
