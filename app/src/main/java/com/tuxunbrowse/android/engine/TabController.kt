@@ -2037,6 +2037,16 @@ class BrowserTab(
         // entry points (page finish and switch-away, deferred or
         // not), so the guard lives here and nowhere else is needed.
         if (incognito) return
+        // Fingerprint tabs likewise (v0.283.0, memory rescan round
+        // two): the fingerprint tab sheet renders its "no preview"
+        // placeholder unconditionally and never reads this bitmap,
+        // so capturing one only parks ~0.9 MB of pixels in memory
+        // and spends a slot of the shared 12-thumbnail cache
+        // evicting previews that ARE shown. The mode's tabs keep
+        // no real thumbnail at all, exactly like incognito. The
+        // provider test is the same one createWebView uses to
+        // bind the tab's fingerprint storage.
+        if (fingerprintProfileProvider() != null) return
         try {
             val w = view.width
             val h = view.height
