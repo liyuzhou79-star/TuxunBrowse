@@ -2572,6 +2572,17 @@ class BrowserTab(
         // there (v0.259.0; the answer was an unconditional allow
         // before, which let Gecko tabs autoplay with sound).
         view.settings.mediaPlaybackRequiresUserGesture = true
+        // Zoom master switch (v0.260.0 zoom/layout audit): pinch
+        // and double-tap zoom run on the built-in mechanisms
+        // pinned below, but per the platform contract those only
+        // work while supportZoom is on — and that one switch
+        // still rode the platform default (true) while its two
+        // subordinate switches were set explicitly. Pinned to
+        // that same default now, in the pin-the-defaults spirit
+        // of the v0.113.0 pass, so an OEM WebView cannot drift
+        // the master switch and silently take gesture zoom with
+        // it. Zero behaviour change on a standard WebView.
+        view.settings.setSupportZoom(true)
         view.settings.builtInZoomControls = true
         view.settings.displayZoomControls = false
         view.settings.textZoom = textZoomProvider()
