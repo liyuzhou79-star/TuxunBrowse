@@ -4240,8 +4240,9 @@ fun BrowserApp(
             if (!fingerprintMode && it.id == activeTabId) it.resumeEngine(true)
             else it.pauseEngine()
         }
-        // Engine sleep pass (v0.41.0): keyed on activeTabId, so it
-        // runs after every tab creation and every tab switch — by
+        // Engine sleep pass (v0.41.0): rides this effect, so it
+        // runs after every tab creation and every tab switch (and,
+        // since v0.281.0, on mode switches too) — by
         // the time this effect runs, the newly active tab's engine
         // has been created by TabContent during composition, so the
         // alive count it sees is the real one.

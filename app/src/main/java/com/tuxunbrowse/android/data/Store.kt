@@ -2709,19 +2709,19 @@ fun parseBackup(raw: String): BackupData? {
             translateTargetLanguage = strOf("translateTargetLanguage")
         )
     }
-    // Compat sites (v0.51.0): plain host names only — anything with
-    // a scheme, a path, whitespace or an implausible length is
-    // dropped, never stored. Absent in older backups: empty list.
-    val compatArr = obj.optJSONArray("compatSites")
-    val compatSites = if (compatArr == null) {
-        emptyList()
-    } else {
-        val count = minOf(compatArr.length(), MAX_IMPORT_ENTRIES)
-        (0 until count).mapNotNull { i ->
-            // Real strings only (v0.101.0, same rule as the
-            // on-device site lists): optString would stringify a
-            // number into a plausible-looking host name.
-            val host = (compatArr.opt(i) as? String)
+    // Plain host names only (compat sites v0.51.0, desktop-mode
+    // sites v0.56.0): anything with a scheme, a path, whitespace
+    // or an implausible length is dropped, never stored. Real
+    // strings only (v0.101.0, same rule as the on-device site
+    // lists): optString would stringify a number into a
+    // plausible-looking host name. Absent in older backups:
+    // empty list. One shared guard for both lists (v0.282.0):
+    // the two hand-written copies could silently drift apart.
+    fun plainHostList(arr: JSONArray?): List<String> {
+        if (arr == null) return emptyList()
+        val count = minOf(arr.length(), MAX_IMPORT_ENTRIES)
+        return (0 until count).mapNotNull { i ->
+            val host = (arr.opt(i) as? String)
                 ?.trim()?.lowercase() ?: return@mapNotNull null
             host.takeIf {
                 it.isNotEmpty() && it.length <= 253 &&
@@ -2730,23 +2730,8 @@ fun parseBackup(raw: String): BackupData? {
             }
         }.distinct()
     }
-    // Desktop-mode sites (v0.56.0): same plain-host-name guard as
-    // the compat list above. Absent in older backups: empty list.
-    val desktopArr = obj.optJSONArray("desktopSites")
-    val desktopSites = if (desktopArr == null) {
-        emptyList()
-    } else {
-        val count = minOf(desktopArr.length(), MAX_IMPORT_ENTRIES)
-        (0 until count).mapNotNull { i ->
-            val host = (desktopArr.opt(i) as? String)
-                ?.trim()?.lowercase() ?: return@mapNotNull null
-            host.takeIf {
-                it.isNotEmpty() && it.length <= 253 &&
-                    !it.contains("://") && !it.contains("/") &&
-                    !it.contains(":") && it.none { c -> c.isWhitespace() }
-            }
-        }.distinct()
-    }
+    val compatSites = plainHostList(obj.optJSONArray("compatSites"))
+    val desktopSites = plainHostList(obj.optJSONArray("desktopSites"))
     // Bookmark folder names (v0.72.0): plain names only — blank or
     // implausibly long entries are dropped, never stored. Absent in
     // older backups: empty list (folders still derive from the

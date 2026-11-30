@@ -152,6 +152,33 @@ class CodeHealthTest {
     }
 
     @Test
+    fun backupPlainHostGuardHasOneWriter() {
+        val src = allMainSource()
+        // The plain-host guard for backup site lists (non-blank,
+        // length cap, no scheme/path/colon/whitespace) was
+        // hand-written twice inside parseBackup, once per list;
+        // both lists now go through the one local guard.
+        assertEquals(
+            1, src.split("fun plainHostList(").size - 1
+        )
+        assertEquals(
+            1, src.split("it.length <= 253").size - 1
+        )
+        assertEquals(
+            1,
+            src.split(
+                "plainHostList(obj.optJSONArray(\"compatSites\"))"
+            ).size - 1
+        )
+        assertEquals(
+            1,
+            src.split(
+                "plainHostList(obj.optJSONArray(\"desktopSites\"))"
+            ).size - 1
+        )
+    }
+
+    @Test
     fun customFingerprintToJsonWritesTheSixKeys() {
         val entry = com.tuxunbrowse.android.engine
             .CustomFingerprint(
