@@ -1018,6 +1018,39 @@ fun parseSpeedDialsJson(raw: String?): List<SpeedDial> =
         SpeedDial(it.optString("title"), it.optString("url"))
     }
 
+/**
+ * Whether [path] names a file sitting directly inside one of the
+ * app's download roots (v0.279.0 inbound-surface audit). Every
+ * record path the app itself writes is a direct child of one of
+ * those roots — the save side picks a clash-free name inside the
+ * root, never a subdirectory — so a record pointing anywhere else
+ * (a nested folder, a ".." escape, another root entirely) did not
+ * come from the app's own writer. The downloads screen checks
+ * record paths against this before it deletes the file or serves
+ * it through the FileProvider: the provider's files-path root
+ * necessarily spans the whole internal files directory (the
+ * pre-API-29 fallback downloads land in that root itself), so
+ * this containment check is what keeps a record's reach limited
+ * to actual download files. Canonical paths are compared, so
+ * "." / ".." segments and symlink prefixes cannot smuggle a
+ * nested file past the direct-child rule.
+ */
+fun isAppDownloadFilePath(path: String?, roots: Collection<String>): Boolean {
+    if (path.isNullOrBlank()) return false
+    val parent = try {
+        java.io.File(path).canonicalFile.parent
+    } catch (t: Throwable) {
+        null
+    } ?: return false
+    return roots.any { root ->
+        try {
+            java.io.File(root).canonicalPath == parent
+        } catch (t: Throwable) {
+            false
+        }
+    }
+}
+
 /** Stored Gecko download records. */
 fun parseGeckoDownloadsJson(raw: String?): List<GeckoDownloadRecord> =
     parseJsonObjectList(raw) {

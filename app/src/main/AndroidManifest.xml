@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Normal permission (no runtime prompt): lets the app watch
@@ -79,6 +80,19 @@
              The provider only ever mints URIs for the app's own
              download folders (see res/xml/file_paths.xml) and is
              not exported; access is per-intent grants only. -->
+        <!-- The delivered package is a debug build, so the Compose
+             ui-tooling library (a debug-only dependency) merges its
+             PreviewActivity into the shipped manifest declared as
+             exported (v0.279.0 inbound-surface audit: the merged
+             manifest is what actually ships, and it carried one
+             more exported door than this file declares). Nothing
+             in the app ever launches that activity; pin it shut
+             here so the shipped component surface stays exactly
+             the one this manifest means to declare. -->
+        <activity
+            android:name="androidx.compose.ui.tooling.PreviewActivity"
+            android:exported="false"
+            tools:node="merge" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

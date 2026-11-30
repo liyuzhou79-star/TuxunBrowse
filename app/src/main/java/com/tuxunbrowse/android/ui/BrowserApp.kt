@@ -240,6 +240,7 @@ import androidx.compose.ui.unit.dp
 import com.tuxunbrowse.android.data.Bookmark
 import com.tuxunbrowse.android.data.DownloadMode
 import com.tuxunbrowse.android.data.GeckoDownloadRecord
+import com.tuxunbrowse.android.data.isAppDownloadFilePath
 import com.tuxunbrowse.android.data.Engine
 import com.tuxunbrowse.android.data.HOME_URL
 import com.tuxunbrowse.android.data.HistoryItem
@@ -14112,6 +14113,26 @@ private fun DownloadsScreen(
         )
     }
 
+    // The roots a Gecko record's plain file path may legitimately
+    // sit in (v0.279.0): the app-specific external Download folder,
+    // and the internal files root the pre-API-29 save path falls
+    // back to. Record paths are checked against these before the
+    // file behind a record is deleted or served through the
+    // FileProvider (see isAppDownloadFilePath) — a path outside
+    // them is treated as a file that is not there, so the record
+    // can still be removed without anything outside the download
+    // folders ever being touched or handed out.
+    fun downloadFileRoots(): List<String> = listOfNotNull(
+        try {
+            context.getExternalFilesDir(
+                android.os.Environment.DIRECTORY_DOWNLOADS
+            )?.absolutePath
+        } catch (t: Throwable) {
+            null
+        },
+        context.filesDir.absolutePath
+    )
+
     // Whether the file a Gecko record points at is still there.
     fun geckoRecordFileExists(record: GeckoDownloadRecord): Boolean {
         return try {
@@ -14125,7 +14146,9 @@ private fun DownloadsScreen(
                 )?.use { it.moveToFirst() } ?: false
             } else {
                 val path = record.filePath
-                path != null && java.io.File(path).exists()
+                path != null &&
+                    isAppDownloadFilePath(path, downloadFileRoots()) &&
+                    java.io.File(path).exists()
             }
         } catch (t: Throwable) {
             false
@@ -14185,7 +14208,10 @@ private fun DownloadsScreen(
                 // never be opened from this page on a current
                 // device and only ever met the failure toast.
                 val path = record.filePath
-                if (path == null || !java.io.File(path).exists()) {
+                if (path == null ||
+                    !isAppDownloadFilePath(path, downloadFileRoots()) ||
+                    !java.io.File(path).exists()
+                ) {
                     android.widget.Toast.makeText(
                         context, "文件已不存在，可能已被删除或移动",
                         android.widget.Toast.LENGTH_LONG
