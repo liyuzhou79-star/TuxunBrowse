@@ -18,11 +18,16 @@
          every web geolocation request unanswerable. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-    <!-- Web notifications (v0.227.0, Firefox tabs): only requested
-         when a site asks for the notification permission and the
-         user allows that site first. Runtime permission on
-         Android 13+; a no-op declaration below that. -->
-    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- No POST_NOTIFICATIONS declaration (removed v0.249.0):
+         this build displays no notifications of its own and
+         registers no GeckoView WebNotificationDelegate, so web
+         notifications cannot be shown at all — the declaration
+         (added v0.227.0 for a grant flow that could never display
+         anything) only stood as a promise nothing could keep.
+         System downloads notify through the system's own
+         DownloadManager, which needs no permission from this app.
+         If web-notification display is ever built, the permission
+         returns together with the delegate that displays them. -->
 
     <!-- No system backup (v0.217.0 privacy audit): with backup on
          and no exclusion rules, Android's cloud backup and

@@ -6,7 +6,7 @@
 
 打开就是网页：没有信息流，没有推送，没有广告。普通浏览有火狐和系统 WebView 两个内核；想让网站看到另一台「手机」时，进指纹模式，地区、机型、语言、时区、定位、显卡参数整套换掉，还能按组合分开存登录、绑代理。
 
-![Android v0.248.0](https://img.shields.io/badge/Android-v0.248.0-3DDC84) ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84) ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF) ![GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
+![Android v0.249.0](https://img.shields.io/badge/Android-v0.249.0-3DDC84) ![Android 8.0+](https://img.shields.io/badge/Android-8.0%2B-3DDC84) ![Kotlin](https://img.shields.io/badge/Kotlin-7F52FF) ![GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
 ![Downloads](https://img.shields.io/github/downloads/liyuzhou79-star/TuxunBrowse/total) ![Build status](https://img.shields.io/github/actions/workflow/status/liyuzhou79-star/TuxunBrowse/build-debug.yaml?branch=main&label=build) ![Last commit](https://img.shields.io/github/last-commit/liyuzhou79-star/TuxunBrowse)
 
 [下载最新版](https://github.com/liyuzhou79-star/TuxunBrowse/releases/latest) · 这是什么 · 快速上手 · 功能总览 · 指纹模式 · 已知限制 · 参与贡献
@@ -34,7 +34,7 @@ TuxunBrowse 是一个完全开源（GPL-3.0）的 Android 浏览器，和大多�
 
 ## 下载
 
-到 [Releases](https://github.com/liyuzhou79-star/TuxunBrowse/releases) 打开最新发布页下载。当前最新版：[v0.248.0](https://github.com/liyuzhou79-star/TuxunBrowse/releases/tag/v0.248.0)（测试包）。
+到 [Releases](https://github.com/liyuzhou79-star/TuxunBrowse/releases) 打开最新发布页下载。当前最新版：[v0.249.0](https://github.com/liyuzhou79-star/TuxunBrowse/releases/tag/v0.249.0)（测试包）。
 
 | 文件 | 包名 | 适合 |
 | --- | --- | --- |
@@ -72,7 +72,7 @@ TuxunBrowse 是一个完全开源（GPL-3.0）的 Android 浏览器，和大多�
 - 网页翻译（火狐标签）：把整页翻成你选的语言（默认跟随系统语言，可在设置里改），翻译在设备本地完成，语言包按需下载，网页内容不发给任何服务器；系统 WebView 没有翻译引擎，它的标签点「翻译网页」会提示先切换内核
 - 网页打不开时显示自家错误页，按原因写清是怎么回事，可以一键重新加载、回首页或换另一个内核打开；断网打不开的，网络恢复后会自动重新加载一次
 - 全屏视频、网页文件上传，都齐了
-- 网站权限：网页要摄像头、麦克风、位置或通知时，浏览器先自己问你，允许或拒绝按网站记住（设置里有「网站权限」一页可改）；你答应之后才走系统权限弹窗
+- 网站权限：网页要摄像头、麦克风或位置时，浏览器先自己问你，允许或拒绝按网站记住（设置里有「网站权限」一页可改）；你答应之后才走系统权限弹窗。网页通知暂不支持：网站申请时会被拒绝，不会先问你再假装同意
 - 网站信息页：看连接是否安全、证书是谁签的、本页拦了多少，也能在这里切换本站兼容模式或清除本站数据
 - 打印 / 存为 PDF、网页截图（两个内核都支持；火狐由内核先生成 PDF 再交给系统打印）、用其他浏览器打开当前页、把当前网页添加到主屏幕
 

@@ -269,11 +269,16 @@ class SitePermissionsTest {
     // ---- Source pins ----
 
     @Test
-    fun manifestDeclaresLocationAndNotifications() {
+    fun manifestDeclaresLocation() {
         val manifest = source("src/main/AndroidManifest.xml")
         assertTrue(manifest.contains("android.permission.ACCESS_FINE_LOCATION"))
         assertTrue(manifest.contains("android.permission.ACCESS_COARSE_LOCATION"))
-        assertTrue(manifest.contains("android.permission.POST_NOTIFICATIONS"))
+        // POST_NOTIFICATIONS stood here until v0.249.0: the
+        // declaration existed for a Gecko notification grant
+        // flow that could never display a notification (no
+        // WebNotificationDelegate is registered), so the
+        // permission and the flow were removed together —
+        // NotificationHonestyTest pins the new shape.
     }
 
     @Test

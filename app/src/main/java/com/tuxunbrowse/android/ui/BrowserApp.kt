@@ -4387,33 +4387,24 @@ fun BrowserApp(
                         }
                     }
                 }
+            // Desktop notifications (v0.249.0 honesty fix): this
+            // build registers no WebNotificationDelegate on the
+            // runtime, and GeckoView delivers web notifications
+            // ONLY through that delegate (verified against the
+            // pinned 132 AAR: GeckoRuntime.setWebNotificationDelegate
+            // is the single display path) — so an allowed site
+            // could never actually show one. The old flow still
+            // asked the per-site question, still took the system
+            // notification permission on Android 13+, and then
+            // answered ALLOW: a granted promise with nothing
+            // behind it, and a system permission collected for a
+            // capability that does not exist here. Like XR below,
+            // what this build does not ship is denied without a
+            // prompt. If web-notification display is ever built
+            // for real, this branch, the manifest permission and
+            // the README website-permissions line return together.
             GeckoSession.PermissionDelegate.PERMISSION_DESKTOP_NOTIFICATION ->
-                requestSitePermission(
-                    tab, fingerprint, perm.uri,
-                    listOf(SitePermissionKind.NOTIFICATIONS)
-                ) { siteAllowed ->
-                    when {
-                        !siteAllowed -> respond(deny)
-                        android.os.Build.VERSION.SDK_INT >= 33 ->
-                            requestSysPermissions(
-                                arrayOf(
-                                    android.Manifest.permission
-                                        .POST_NOTIFICATIONS
-                                )
-                            ) { granted ->
-                                respond(
-                                    if (android.Manifest.permission
-                                            .POST_NOTIFICATIONS in granted
-                                    ) {
-                                        allow
-                                    } else {
-                                        deny
-                                    }
-                                )
-                            }
-                        else -> respond(allow)
-                    }
-                }
+                respond(deny)
             GeckoSession.PermissionDelegate.PERMISSION_STORAGE_ACCESS -> {
                 // The prompt names the site whose data the
                 // requester wants to reach, when the engine
