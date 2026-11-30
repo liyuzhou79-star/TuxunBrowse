@@ -8738,8 +8738,15 @@ private fun BrowserScreen(
     }
     BackHandler(enabled = !chromeHidden && addressFocused) {
         // Dropping focus also collapses the suggestion list, which
-        // is derived from the focus state, and hides the keyboard.
+        // is derived from the focus state. The keyboard gets the
+        // explicit hide too (v0.251.0 focus rescan): this layer
+        // was the one place still trusting clearFocus alone,
+        // while its fingerprint-shell twin and both shells'
+        // submit / page-touch paths have carried the pair since
+        // v0.227.0 — clearFocus by itself can leave the IME up
+        // when focus falls back into the WebView content.
         focusManager.clearFocus()
+        keyboardController?.hide()
     }
     BackHandler(
         enabled = !chromeHidden && showFindBar &&
@@ -8750,6 +8757,7 @@ private fun BrowserScreen(
         findQuery = ""
         onClearFind()
         focusManager.clearFocus()
+        keyboardController?.hide()
     }
     BackHandler(enabled = chromeHidden) {
         onExitFullscreen()
@@ -9458,8 +9466,12 @@ private fun BrowserScreen(
                         findQuery = ""
                         onClearFind()
                         // Closing the find bar hands focus (and the
-                        // keyboard) back to the web page.
+                        // keyboard) back to the web page — with the
+                        // explicit hide, not clearFocus alone
+                        // (v0.251.0, same gap as the address back
+                        // layer above).
                         focusManager.clearFocus()
+                        keyboardController?.hide()
                     }) {
                         Icon(Icons.Filled.Close, contentDescription = "关闭查找")
                     }
@@ -19425,6 +19437,31 @@ private fun FingerprintHome(
         val port = portText.toIntOrNull()
         val valid = host.isNotBlank() && port != null &&
             port in 1..65535
+        // Autofocus on open (v0.251.0 focus rescan): every
+        // other input dialog in the app opens with its first
+        // field focused and the keyboard up — the JS prompt,
+        // the auth dialog, bookmark edit and both folder
+        // dialogs all do. This dialog arrived in v0.197.0,
+        // after the last full input pass, and never got one:
+        // the user had to tap the host field first.
+        val hostFocusRequester = remember { FocusRequester() }
+        val portFocusRequester = remember { FocusRequester() }
+        LaunchedEffect(Unit) { hostFocusRequester.requestFocus() }
+        // One save path for the button and the port field's
+        // Enter key below, so the two can never drift.
+        fun confirmProxy() {
+            if (!valid) return
+            showProxyDialog = false
+            onProxyChange(
+                com.tuxunbrowse.android.engine
+                    .FpProxyConfig(
+                        enabled = enabled,
+                        scheme = scheme,
+                        host = host,
+                        port = port ?: 0
+                    )
+            )
+        }
         AlertDialog(
             onDismissRequest = { showProxyDialog = false },
             title = { Text("设置代理") },
@@ -19462,7 +19499,27 @@ private fun FingerprintHome(
                         onValueChange = { host = it.trim() },
                         label = { Text("主机地址") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(hostFocusRequester),
+                        // Keyboard fit + Enter chain (v0.251.0):
+                        // a host name or IP is the same class of
+                        // text as the address bar — URI keyboard,
+                        // autocorrect off so the IME cannot
+                        // rewrite it into a dictionary word
+                        // (v0.138.0 rule) — and Enter moves on to
+                        // the port instead of going nowhere (the
+                        // auth dialog's chain, v0.83.0).
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Uri,
+                            autoCorrectEnabled = false,
+                            imeAction = ImeAction.Next
+                        ),
+                        keyboardActions = KeyboardActions(
+                            onNext = {
+                                portFocusRequester.requestFocus()
+                            }
+                        )
                     )
                     OutlinedTextField(
                         value = portText,
@@ -19474,9 +19531,15 @@ private fun FingerprintHome(
                         label = { Text("端口") },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Number
+                            keyboardType = KeyboardType.Number,
+                            imeAction = ImeAction.Done
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        keyboardActions = KeyboardActions(
+                            onDone = { confirmProxy() }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(portFocusRequester)
                     )
                     Row(
                         verticalAlignment =
@@ -19519,18 +19582,7 @@ private fun FingerprintHome(
             confirmButton = {
                 Button(
                     enabled = valid,
-                    onClick = {
-                        showProxyDialog = false
-                        onProxyChange(
-                            com.tuxunbrowse.android.engine
-                                .FpProxyConfig(
-                                    enabled = enabled,
-                                    scheme = scheme,
-                                    host = host,
-                                    port = port ?: 0
-                                )
-                        )
-                    }
+                    onClick = { confirmProxy() }
                 ) {
                     Text("保存")
                 }
