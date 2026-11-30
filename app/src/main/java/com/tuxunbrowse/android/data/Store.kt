@@ -2942,11 +2942,26 @@ private val HTML_TOKEN_REGEX = Regex(
     // entries fail to match at all, so they were neither
     // imported nor counted as skipped. The two alternatives
     // start on disjoint characters (a quote vs anything else),
-    // so the scan stays linear, and a quoted value is still
-    // capped (65536 chars is far beyond any exported favicon).
+    // so one attempt's forward scan never backtracks within
+    // the stretch, and a quoted value is still capped (65536
+    // chars is far beyond any exported favicon).
+    // The repetition itself is capped too (v0.284.0 data-
+    // volume audit): disjoint alternatives bound ONE attempt,
+    // but findAll retries at every tag start, so an unbounded
+    // stretch lets a file dense in "<A HREF=…" starts with no
+    // ">" anywhere re-walk the whole tail per start — the
+    // total grows quadratically (measured: doubling such a
+    // file quadruples the parse time; ~100 KB already takes
+    // minutes, and the 8M-char file cap would never answer).
+    // One iteration is one unquoted char or one quoted value;
+    // the richest real export shape (Firefox: ADD_DATE +
+    // LAST_MODIFIED + ICON_URI + ICON) needs ≈ 43, so the
+    // 512 cap — the same bound the pre-HREF stretch carries —
+    // leaves >10× headroom while every attempt's cost stays
+    // bounded by constants, not by the tail.
     "<(/?)DL\\b[^>]{0,512}>|<H3\\b[^>]{0,512}>(.{0,4096}?)</H3>|" +
         "<A\\s[^>]{0,512}?HREF\\s*=\\s*\"([^\"]{0,4096})\"" +
-        "(?:[^>\"]|\"[^\"]{0,65536}\")*>(.{0,4096}?)</A>",
+        "(?:[^>\"]|\"[^\"]{0,65536}\"){0,512}>(.{0,4096}?)</A>",
     setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
 )
 

@@ -103,6 +103,23 @@ class MalformedImportTest {
         assertEquals(0, skipped)
     }
 
+    // Sibling shape the sample above does not cover (v0.284.0):
+    // the starts DO carry an HREF, so each attempt gets past
+    // the href and into the quote-aware stretch after it. While
+    // that stretch's repetition was unbounded, every start
+    // re-walked the whole tail looking for a ">" that never
+    // comes — total time grew quadratically (doubling the file
+    // quadrupled it). The repetition is capped now, so this
+    // parses to nothing quickly, exactly like the shape above.
+
+    @Test
+    fun denseAnchorStartsWithHrefsButNoTagEndsParseToNothing() {
+        val raw = "<A HREF=\"x\" ".repeat(8_000)
+        val (found, skipped) = bookmarksFromHtml(raw)
+        assertTrue(found.isEmpty())
+        assertEquals(0, skipped)
+    }
+
     @Test
     fun longTitledEntryStillImportsAfterTheRegexBounds() {
         val title = "长".repeat(2000)
