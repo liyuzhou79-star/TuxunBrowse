@@ -17,10 +17,6 @@ data class PrivacySignals(
     val needsScript: Boolean
         get() = doNotTrack || globalPrivacyControl || webRtcDisabled
 
-    /** True when app-initiated loads should carry extra headers. */
-    val needsHeaders: Boolean
-        get() = doNotTrack || globalPrivacyControl
-
     /** Request headers for app-initiated WebView loads. */
     fun headers(): Map<String, String> {
         val out = mutableMapOf<String, String>()

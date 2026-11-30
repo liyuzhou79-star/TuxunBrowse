@@ -108,9 +108,6 @@ internal object ToolbarSpec {
      * diagnosed by COUNTING inset consumers, never by
      * editing the height numbers in this file.
      */
-    const val STATUS_BAR_INSET_OWNERS: Int = 1
-    const val NAV_BAR_INSET_OWNERS_PER_SHELL: Int = 1
-
     /** The one toolbar order, by slot name, for the record. */
     val SLOT_ORDER: List<String> = listOf(
         "home", "pill", "engineSwitch", "newTab", "tabCount", "menu"

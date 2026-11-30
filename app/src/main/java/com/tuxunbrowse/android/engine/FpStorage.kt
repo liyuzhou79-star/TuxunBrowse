@@ -150,9 +150,6 @@ object FpStorageNames {
  */
 object FpStorage {
 
-    /** The legacy single-jar name (pre-v0.198.0 installs). */
-    const val PROFILE_NAME: String = FpStorageNames.LEGACY_NAME
-
     @Volatile
     private var supportedCache: Boolean? = null
 

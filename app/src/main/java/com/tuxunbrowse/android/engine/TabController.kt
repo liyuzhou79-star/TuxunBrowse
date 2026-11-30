@@ -279,10 +279,6 @@ class GeckoSelectionMenu(
     /** The selected text, straight from the Selection object. */
     val text: String = selection.text.orEmpty()
 
-    val isEditable: Boolean =
-        selection.flags and
-            GeckoSession.SelectionActionDelegate.FLAG_IS_EDITABLE != 0
-
     /** Password-field selection: its text must never be previewed,
      * shared or sent to a search engine. */
     val isPassword: Boolean =

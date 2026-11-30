@@ -26,6 +26,15 @@ import java.io.File
  *    the system log through this app; and the one Log call
  *    in the main sources is the startup cache-size line,
  *    which carries a byte count and nothing else.
+ * 4. The orphans removed by the second sweep (v0.240.0)
+ *    stay removed: each was verified to have zero references
+ *    anywhere in main or test sources before it was cut
+ *    (a Store convenience accessor and a chosen-flag nobody
+ *    read, a legacy-name alias, an uncalled translate-bridge
+ *    entry point, an unread selection flag and privacy
+ *    property, and two toolbar-spec constants that restated
+ *    in numbers what their KDoc already says in prose and
+ *    what InsetsOwnershipTest enforces by counting).
  */
 class CodeHealthTest {
 
@@ -75,6 +84,29 @@ class CodeHealthTest {
             "isSourceTruncated",
             "WEB_ARCHIVE_MIME_TYPE",
             "TabBookmarkCandidate"
+        )) {
+            assertTrue(
+                "$symbol reappeared in main sources",
+                !src.contains(symbol)
+            )
+        }
+    }
+
+    @Test
+    fun secondSweepOrphansStayRemoved() {
+        val src = allMainSource()
+        // Anchored where a bare name would false-fire on a
+        // live sibling: downloadOrigin( must not match the
+        // live downloadOrigins() or recordDownloadOrigin.
+        for (symbol in listOf(
+            "incognitoEngineChosen",
+            "fun downloadOrigin(id",
+            "PROFILE_NAME",
+            "fetchEngineSupported",
+            "needsHeaders",
+            "val isEditable: Boolean",
+            "STATUS_BAR_INSET_OWNERS",
+            "NAV_BAR_INSET_OWNERS_PER_SHELL"
         )) {
             assertTrue(
                 "$symbol reappeared in main sources",

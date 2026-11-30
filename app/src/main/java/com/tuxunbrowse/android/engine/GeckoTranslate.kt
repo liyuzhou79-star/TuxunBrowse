@@ -135,23 +135,6 @@ object GeckoTranslateBridge {
         }
     }
 
-    fun fetchEngineSupported(onResult: (Boolean) -> Unit) {
-        if (!GeckoHolder.hasRuntime) {
-            onResult(false)
-            return
-        }
-        try {
-            attach(
-                TranslationsController.RuntimeTranslation
-                    .isTranslationsEngineSupported(),
-                { onResult(it == true) },
-                { onResult(false) }
-            )
-        } catch (t: Throwable) {
-            onResult(false)
-        }
-    }
-
     fun fetchSupportedLanguages(
         onResult: (TranslationsController.RuntimeTranslation.TranslationSupport?) -> Unit
     ) {

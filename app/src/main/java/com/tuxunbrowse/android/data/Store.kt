@@ -1185,9 +1185,6 @@ class Store(private val context: Context) {
         get() = Engine.fromId(safeString(KEY_INCOGNITO_ENGINE, Engine.GECKO.id))
         set(value) = prefs.edit().putString(KEY_INCOGNITO_ENGINE, value.id).apply()
 
-    val incognitoEngineChosen: Boolean
-        get() = prefs.contains(KEY_INCOGNITO_ENGINE)
-
     var searchEngine: SearchEngine
         get() = SearchEngine.fromId(safeString(KEY_SEARCH_ENGINE, null))
         set(value) = prefs.edit().putString(KEY_SEARCH_ENGINE, value.id).apply()
@@ -1456,11 +1453,6 @@ class Store(private val context: Context) {
         Map<Long, com.tuxunbrowse.android.engine.DownloadOrigin> =
         com.tuxunbrowse.android.engine.DownloadOrigins
             .decode(safeString(KEY_DOWNLOAD_ORIGINS, null))
-
-    /** One record's origin; null is the normal persona. */
-    fun downloadOrigin(id: Long):
-        com.tuxunbrowse.android.engine.DownloadOrigin? =
-        downloadOrigins()[id]
 
     fun recordDownloadOrigin(
         id: Long,

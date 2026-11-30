@@ -18668,7 +18668,7 @@ private fun FingerprintHome(
                     ),
                     Triple(
                         "电池",
-                        "电量和充电状态按档案讲一个固定故事",
+                        "电量和充电状态按档案回答",
                         protection.battery
                     ),
                     Triple(
