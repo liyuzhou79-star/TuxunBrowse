@@ -1713,7 +1713,19 @@ class BrowserTab(
                     }
                 },
                 {
-                    mainHandler.post { onAsyncFailure?.invoke() }
+                    mainHandler.post {
+                        // Same liveness guard as the success path
+                        // above (and the translate answers in
+                        // v0.250.0): closing a session rejects its
+                        // pending results, so a failure that lands
+                        // after the tab was destroyed, slept or
+                        // rebuilt belongs to a print the user
+                        // already left behind — it must not toast
+                        // over whatever they are looking at now.
+                        if (geckoSession === session) {
+                            onAsyncFailure?.invoke()
+                        }
+                    }
                 }
             )
             true

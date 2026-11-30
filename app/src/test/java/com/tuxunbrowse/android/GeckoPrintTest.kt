@@ -93,6 +93,31 @@ class GeckoPrintTest {
     }
 
     @Test
+    fun geckoPrintFailureAnswerIsLivenessGuarded() {
+        // Print/output audit (v0.254.0): the success consumer
+        // has dropped stale streams behind the identity guard
+        // since v0.216.0, but the failure consumer answered
+        // unguarded — closing a session rejects its pending
+        // saveAsPdf result, so a failure landing after the tab
+        // was destroyed, slept or rebuilt toasted "打印没能打开"
+        // over whatever the user had moved on to (the same late-
+        // answer family the translate path guarded in v0.250.0).
+        // Both onAsyncFailure call sites in printPage must now
+        // sit behind a session-identity guard: the success one
+        // inside the alive branch, the failure one behind the
+        // positive identity check.
+        val src = tabControllerSource()
+        val body = segment(
+            src, "fun printPage(", "fun captureThumbnail()"
+        )
+        assertTrue(body.contains("geckoSession !== session"))
+        assertTrue(body.contains("if (geckoSession === session) {"))
+        assertTrue(
+            body.split("onAsyncFailure?.invoke()").size - 1 == 2
+        )
+    }
+
+    @Test
     fun webViewPrintPathIsUnchanged() {
         val src = tabControllerSource()
         val body = segment(
