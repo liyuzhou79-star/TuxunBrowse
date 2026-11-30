@@ -9011,7 +9011,8 @@ private fun BrowserScreen(
                             when {
                                 activeTab == null || activeTab.isHome ->
                                     Icon(Icons.Filled.Search, contentDescription = "页面信息")
-                                activeTab.url.startsWith("https://") ->
+                                activeTab.url.startsWith("https://") &&
+                                    !activeTab.certErrorAccepted ->
                                     Icon(Icons.Filled.Lock, contentDescription = "安全连接，点按看网站信息")
                                 else ->
                                     Icon(Icons.Filled.Warning, contentDescription = "非安全连接，点按看网站信息")
@@ -10206,7 +10207,14 @@ private fun BrowserScreen(
                         )
                     }
                     item {
-                        if (siteTab.url.startsWith("https://")) {
+                        // "Secure" takes more than an https address
+                        // (v0.266.0): if this page only loaded because
+                        // the user accepted its broken certificate,
+                        // the tab says so — the sheet must not call
+                        // that connection secure.
+                        if (siteTab.url.startsWith("https://") &&
+                            !siteTab.certErrorAccepted
+                        ) {
                             ListItem(
                                 headlineContent = { Text("连接安全") },
                                 supportingContent = {
@@ -10220,7 +10228,13 @@ private fun BrowserScreen(
                             ListItem(
                                 headlineContent = { Text("连接不安全") },
                                 supportingContent = {
-                                    Text("这个网站没有加密连接，在这里输入的密码等内容可能被别人看到，重要的事情别在这个网站上做。")
+                                    Text(
+                                        if (siteTab.certErrorAccepted) {
+                                            "这个网站的证书有问题，你刚才选了「仍然继续」才打开它；在这里输入的密码等内容可能被别人看到，重要的事情别在这个网站上做。"
+                                        } else {
+                                            "这个网站没有加密连接，在这里输入的密码等内容可能被别人看到，重要的事情别在这个网站上做。"
+                                        }
+                                    )
                                 },
                                 leadingContent = {
                                     Icon(Icons.Filled.Warning, contentDescription = null)
@@ -15814,7 +15828,7 @@ private fun FingerprintShell(
                                     )
                                 activeTab.url.startsWith(
                                     "https://"
-                                ) ->
+                                ) && !activeTab.certErrorAccepted ->
                                     Icon(
                                         Icons.Filled.Lock,
                                         contentDescription = null

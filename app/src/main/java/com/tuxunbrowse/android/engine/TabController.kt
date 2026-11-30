@@ -1170,6 +1170,23 @@ class BrowserTab(
     var certIssuedTo by mutableStateOf("")
     var certIssuedBy by mutableStateOf("")
 
+    /**
+     * True when the page now on screen only loaded because the
+     * user answered "仍然继续" to this tab's SSL certificate-
+     * error dialog for the load that produced it (v0.266.0
+     * security-display audit). Set in the error callback's
+     * proceed branch; cleared wherever the certificate facts
+     * above are cleared (a fresh navigation via [load], a new
+     * page start, an engine sleep), so it always describes the
+     * page actually on screen. The address-bar lock and the
+     * site-info sheet read it: a page whose certificate the app
+     * itself just called broken must never be presented as a
+     * secure connection merely because its address starts with
+     * https. WebView tabs only — Gecko refuses certificate
+     * errors through its error page and never sets this.
+     */
+    var certErrorAccepted by mutableStateOf(false)
+
     /** Latest network-level load failure, or null when the page is fine. */
     var loadError by mutableStateOf<TabLoadError?>(null)
 
@@ -1544,6 +1561,7 @@ class BrowserTab(
         blockedCount = 0
         certIssuedTo = ""
         certIssuedBy = ""
+        certErrorAccepted = false
         url = target
         // The native home page is rendered by the app itself; the web
         // engines must never try to load its internal URL.
@@ -2372,6 +2390,7 @@ class BrowserTab(
         blockedCount = 0
         certIssuedTo = ""
         certIssuedBy = ""
+        certErrorAccepted = false
     }
 
     /**
@@ -2940,6 +2959,7 @@ class BrowserTab(
                 // The old page's certificate no longer applies.
                 certIssuedTo = ""
                 certIssuedBy = ""
+                certErrorAccepted = false
             }
 
             override fun onReceivedError(
@@ -3015,6 +3035,9 @@ class BrowserTab(
                 // the app explains the problem and lets the user
                 // choose. "Proceed" applies to this load only and is
                 // not remembered. The default (no app answer) refuses.
+                // A proceed also marks the tab (certErrorAccepted),
+                // so the chrome never calls the resulting page a
+                // secure connection afterwards.
                 val failedUrl = error.url ?: url
                 onSslError(
                     failedUrl,
@@ -3022,6 +3045,7 @@ class BrowserTab(
                 ) { proceed ->
                     try {
                         if (proceed) {
+                            certErrorAccepted = true
                             handler.proceed()
                         } else {
                             handler.cancel()
