@@ -1896,9 +1896,22 @@ class Store(private val context: Context) {
     private fun saveSitePermissions(
         map: Map<String, Map<com.tuxunbrowse.android.engine.SitePermissionKind, Boolean>>
     ) {
+        // The one write funnel for the table (v0.227.0), capped
+        // since v0.236.0: the parser has always capped READS at
+        // MAX_SITE_PERMISSION_ORIGINS, but this funnel never
+        // capped the write, so the stored object grew without
+        // bound and the origins past the cap were phantoms —
+        // present in the file, dropped on every read, and wiped
+        // for good by the next load → modify → save. Capping
+        // here (same sorted order the parser walks) makes the
+        // stored set exactly the effective set; see
+        // capSitePermissionOrigins for the retention rule.
         prefs.edit().putString(
             KEY_SITE_PERMISSIONS,
-            com.tuxunbrowse.android.engine.sitePermissionsToJson(map)
+            com.tuxunbrowse.android.engine.sitePermissionsToJson(
+                com.tuxunbrowse.android.engine
+                    .capSitePermissionOrigins(map)
+            )
         ).apply()
     }
 

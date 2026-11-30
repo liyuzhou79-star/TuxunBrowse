@@ -43,8 +43,39 @@ enum class SitePermissionKind(val id: String, val label: String) {
     }
 }
 
-/** Hard cap on remembered origins, on device and per import. */
+/**
+ * Hard cap on remembered origins, on device and per import.
+ * Enforced on BOTH sides of the store: [parseSitePermissions]
+ * drops origins past the cap when reading, and
+ * [capSitePermissionOrigins] drops them when writing (v0.236.0
+ * data audit — before that fix the write side never capped, so
+ * the stored object grew without bound while every read
+ * silently discarded the excess, and the next load → modify →
+ * save cycle deleted the discarded origins for good).
+ */
 const val MAX_SITE_PERMISSION_ORIGINS = 500
+
+/**
+ * The write-side half of the cap: keep at most
+ * [MAX_SITE_PERMISSION_ORIGINS] origins, the first ones in the
+ * serializer's sorted order — exactly the set a read of the
+ * uncapped form would have returned, so capping a store that
+ * is already past the cap (only reachable through the pre-fix
+ * uncapped write) drops only origins whose decisions were
+ * already ineffective on read. Under the cap the map is
+ * returned unchanged.
+ */
+fun capSitePermissionOrigins(
+    map: Map<String, Map<SitePermissionKind, Boolean>>
+): Map<String, Map<SitePermissionKind, Boolean>> {
+    if (map.size <= MAX_SITE_PERMISSION_ORIGINS) return map
+    val out = LinkedHashMap<String, Map<SitePermissionKind, Boolean>>()
+    for ((origin, kinds) in map.toSortedMap()) {
+        if (out.size >= MAX_SITE_PERMISSION_ORIGINS) break
+        out[origin] = kinds
+    }
+    return out
+}
 
 /**
  * The canonical key a site's decisions are remembered under:

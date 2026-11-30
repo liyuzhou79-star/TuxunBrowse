@@ -3,8 +3,10 @@ package com.tuxunbrowse.android
 import com.tuxunbrowse.android.data.BackupSettings
 import com.tuxunbrowse.android.data.backupToJson
 import com.tuxunbrowse.android.data.parseBackup
+import com.tuxunbrowse.android.engine.MAX_SITE_PERMISSION_ORIGINS
 import com.tuxunbrowse.android.engine.SitePermissionBundle
 import com.tuxunbrowse.android.engine.SitePermissionKind
+import com.tuxunbrowse.android.engine.capSitePermissionOrigins
 import com.tuxunbrowse.android.engine.parseSitePermissions
 import com.tuxunbrowse.android.engine.sitePermissionBundle
 import com.tuxunbrowse.android.engine.sitePermissionOriginOf
@@ -196,6 +198,54 @@ class SitePermissionsTest {
         // Not JSON at all.
         assertTrue(parseSitePermissions("nope").isEmpty())
         assertTrue(parseSitePermissions(null).isEmpty())
+    }
+
+    // ---- Write-side origin cap (v0.236.0 data audit) ----
+
+    private fun originsUpTo(count: Int):
+        Map<String, Map<SitePermissionKind, Boolean>> =
+        (0 until count).associate { i ->
+            "https://site%04d.example.com".format(i) to
+                mapOf(SitePermissionKind.CAMERA to true)
+        }
+
+    @Test
+    fun writeCapLeavesAtOrUnderCapMapsUntouched() {
+        val small = originsUpTo(3)
+        assertEquals(small, capSitePermissionOrigins(small))
+        val atCap = originsUpTo(MAX_SITE_PERMISSION_ORIGINS)
+        assertEquals(atCap, capSitePermissionOrigins(atCap))
+    }
+
+    @Test
+    fun writeCapKeepsExactlyTheSetAReadWouldReturn() {
+        val over = originsUpTo(MAX_SITE_PERMISSION_ORIGINS + 25)
+        val capped = capSitePermissionOrigins(over)
+        assertEquals(MAX_SITE_PERMISSION_ORIGINS, capped.size)
+        // The key symmetry: what the capped write stores is
+        // exactly what the (always-capped) parser returns for
+        // the uncapped form — the origins dropped at write are
+        // the ones that were already ineffective on read.
+        assertEquals(
+            parseSitePermissions(sitePermissionsToJson(over)),
+            capped
+        )
+        // And the capped form round-trips whole: nothing a
+        // write keeps is lost on the next read.
+        assertEquals(
+            capped,
+            parseSitePermissions(sitePermissionsToJson(capped))
+        )
+    }
+
+    @Test
+    fun storeWriteFunnelAppliesTheCap() {
+        val store = source(
+            "src/main/java/com/tuxunbrowse/android/data/Store.kt"
+        )
+        val funnel = store.substringAfter("private fun saveSitePermissions")
+            .substringBefore("fun loadBookmarks")
+        assertTrue(funnel.contains("capSitePermissionOrigins(map)"))
     }
 
     // ---- Backup round trip ----
