@@ -105,6 +105,13 @@ class InboundSurfaceRescanTest {
         assertTrue(
             manifest.contains("tools:node=\"merge\"")
         )
+        assertTrue(
+            "the merger needs the replace marker to let the " +
+                "app's exported=false win over the library's " +
+                "exported=true (first CI run of this version " +
+                "failed the merge without it)",
+            manifest.contains("tools:replace=\"android:exported\"")
+        )
         assertEquals(
             "exactly one component in the app manifest may be " +
                 "exported: MainActivity",
