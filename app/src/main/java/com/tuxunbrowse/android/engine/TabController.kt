@@ -1270,14 +1270,28 @@ class BrowserTab(
     }
 
     fun exitFullscreen() {
-        customViewCallback?.onCustomViewHidden()
+        // Both engine calls in this function are guarded
+        // (v0.235.0 stability audit): the twin onCustomViewHidden
+        // call in onShowCustomView has always been wrapped, and
+        // this function runs from the back handler and from
+        // destroy(), where a throw would skip the state resets
+        // and bubble into the caller's tab bookkeeping.
+        try {
+            customViewCallback?.onCustomViewHidden()
+        } catch (t: Throwable) {
+            // The page is gone; nothing left to answer.
+        }
         customViewCallback = null
         // Gecko fullscreen is a session state, not a custom view:
         // exitFullScreen() (verified present in GeckoView 132) makes
         // the content delegate report onFullScreen(false), which is
         // what clears the app's chrome-hidden state. Calling it when
         // the session is not fullscreen is a no-op.
-        geckoSession?.exitFullScreen()
+        try {
+            geckoSession?.exitFullScreen()
+        } catch (t: Throwable) {
+            // Session already gone; nothing to exit.
+        }
     }
 
     var webView: WebView? = null
@@ -2089,7 +2103,16 @@ class BrowserTab(
                 // Not attached; nothing to detach.
             }
         }
-        geckoSession?.close()
+        // Guarded like the twin close in sleepEngine (v0.235.0
+        // stability audit): every other engine call in this
+        // function is wrapped, and an unwrapped throw here would
+        // skip the two nulls below and bubble into callers that
+        // update the tab lists right after destroy() returns.
+        try {
+            geckoSession?.close()
+        } catch (t: Throwable) {
+            // Already gone; the nulls below are the point.
+        }
         geckoSession = null
         geckoView = null
     }
