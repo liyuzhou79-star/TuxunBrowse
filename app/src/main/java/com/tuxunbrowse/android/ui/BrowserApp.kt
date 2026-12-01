@@ -24,6 +24,7 @@ import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -117,6 +118,8 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DockedSearchBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -149,6 +152,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.material3.Text
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.SelectableDates
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.TextButton
@@ -332,6 +339,12 @@ import com.tuxunbrowse.android.engine.engineFallbackActions
 import com.tuxunbrowse.android.engine.engineFallbackReason
 import com.tuxunbrowse.android.engine.otherEngineOpenLabel
 import com.tuxunbrowse.android.engine.GeckoJsPromptKind
+import com.tuxunbrowse.android.engine.GeckoDateTimeParts
+import com.tuxunbrowse.android.engine.GeckoPickerKind
+import com.tuxunbrowse.android.engine.GeckoPickerRequest
+import com.tuxunbrowse.android.engine.formatGeckoDateTime
+import com.tuxunbrowse.android.engine.normalizeGeckoColor
+import com.tuxunbrowse.android.engine.parseGeckoDateTime
 import com.tuxunbrowse.android.engine.GeckoSelectionMenu
 import com.tuxunbrowse.android.engine.HttpAuthRequestInfo
 import com.tuxunbrowse.android.engine.PrivacySignals
@@ -388,6 +401,18 @@ private data class JsPromptState(
     val message: String,
     val defaultValue: String,
     val respond: (Boolean, String?) -> Unit
+)
+
+/**
+ * A Gecko value-picker prompt (<select>, date/time or color
+ * input) waiting for the user (v0.290.0). The answer is the
+ * chosen values (choice ids, or one formatted value), or null
+ * for "cancelled" — the same exactly-once contract the JS
+ * prompt above keeps.
+ */
+private data class PickerPromptState(
+    val request: GeckoPickerRequest,
+    val respond: (List<String>?) -> Unit
 )
 
 /**
@@ -625,7 +650,7 @@ private data class SitePermissionPromptState(
     val respond: (Boolean) -> Unit
 )
 
-@OptIn(FlowPreview::class)
+@OptIn(FlowPreview::class, ExperimentalMaterial3Api::class)
 @Composable
 fun BrowserApp(
     initialUrl: String? = null,
@@ -935,6 +960,12 @@ fun BrowserApp(
         }
     }
     var jsPromptRequest by remember { mutableStateOf<JsPromptState?>(null) }
+    // Gecko value-picker prompt on stage (v0.290.0): a <select>,
+    // date/time or color input in a Firefox tab. Same one-dialog
+    // stage discipline as the JS prompt next to it.
+    var pickerPromptRequest by remember {
+        mutableStateOf<PickerPromptState?>(null)
+    }
     var authPromptRequest by remember { mutableStateOf<AuthPromptState?>(null) }
     var sslPromptRequest by remember { mutableStateOf<SslPromptState?>(null) }
     // Per-site permission layer (v0.227.0): the prompt on stage,
@@ -1446,6 +1477,13 @@ fun BrowserApp(
         GeckoJsPromptKind, String, String, String, (Boolean, String?) -> Unit
     ) -> Unit = { _, _, _, _, respond -> respond(false, null) }
 
+    // Gecko value-picker prompts (select / date-time / color)
+    // land here; wired up below next to the JS prompt handler.
+    // The default cancels so a page is never left waiting.
+    var geckoPickerPromptHandler: (
+        GeckoPickerRequest, (List<String>?) -> Unit
+    ) -> Unit = { _, respond -> respond(null) }
+
     // HTTP Basic-auth challenges from both engines land here; wired
     // up below next to the JS prompt handler. The default cancels so
     // a page is never left waiting.
@@ -1536,6 +1574,8 @@ fun BrowserApp(
         // The per-site permission prompt holds the stage too
         // (v0.227.0), same one-dialog rule.
         if (sitePermissionPrompt != null) return
+        // The Gecko value picker holds the stage too (v0.290.0).
+        if (pickerPromptRequest != null) return
         // The two page menus hold the stage too (v0.122.0): a queued
         // clipboard prompt must not pop up over a long-press or
         // selection menu the user is still deciding on.
@@ -1589,6 +1629,7 @@ fun BrowserApp(
         if (geckoClipboardPermission == null && jsPromptRequest == null &&
             authPromptRequest == null && sslPromptRequest == null &&
             sitePermissionPrompt == null &&
+            pickerPromptRequest == null &&
             pageContextMenu == null && geckoSelectionMenu == null
         ) {
             geckoClipboardPermission = state
@@ -1618,6 +1659,7 @@ fun BrowserApp(
         sitePermissionPrompt != null || jsPromptRequest != null ||
             authPromptRequest != null || sslPromptRequest != null ||
             geckoClipboardPermission != null ||
+            pickerPromptRequest != null ||
             pageContextMenu != null || geckoSelectionMenu != null
 
     fun promoteNextSitePermissionPrompt() {
@@ -1839,6 +1881,9 @@ fun BrowserApp(
                 geckoJsPromptHandler(
                     kind, title, message, defaultValue, respond
                 )
+            },
+            onGeckoPickerPrompt = { request, respond ->
+                geckoPickerPromptHandler(request, respond)
             },
             onHttpAuth = { info, respond -> httpAuthHandler(info, respond) },
             onSslError = { failedUrl, description, respond ->
@@ -2105,6 +2150,12 @@ fun BrowserApp(
             // Engine already gone; nothing left to answer.
         }
         jsPromptRequest = null
+        try {
+            pickerPromptRequest?.respond?.invoke(null)
+        } catch (t: Throwable) {
+            // Engine already gone; nothing left to answer.
+        }
+        pickerPromptRequest = null
         try {
             authPromptRequest?.respond?.invoke(null, null)
         } catch (t: Throwable) {
@@ -3315,6 +3366,7 @@ fun BrowserApp(
                 startupRestore = store.startupRestore,
                 themeMode = store.themeMode,
                 webDarkMode = store.webDarkMode,
+                geckoForceZoomEnabled = store.geckoForceZoomEnabled,
                 readerFontSize = store.readerFontSize,
                 readerBackground = store.readerBackground,
                 httpsFirstEnabled = store.httpsFirstEnabled,
@@ -3454,6 +3506,13 @@ fun BrowserApp(
         s.webDarkMode?.let { enabled ->
             store.webDarkMode = enabled
             (tabs + fpTabs).forEach { it.applyWebDark(enabled) }
+        }
+        // Gecko force zoom (v0.290.0): Store write plus a replay
+        // onto the live runtime, same live path as the settings
+        // page switch.
+        s.geckoForceZoomEnabled?.let { enabled ->
+            store.geckoForceZoomEnabled = enabled
+            GeckoHolder.applyForceUserScalable(context)
         }
         // Reader typesetting (v0.58.0): plain Store writes, plus a
         // style re-apply so a tab currently in reader mode picks the
@@ -3879,6 +3938,7 @@ fun BrowserApp(
     geckoJsPromptHandler = { kind, title, message, defaultValue, respond ->
         if (jsPromptRequest != null || authPromptRequest != null ||
             sslPromptRequest != null || geckoClipboardPermission != null ||
+            pickerPromptRequest != null ||
             pageContextMenu != null || geckoSelectionMenu != null
         ) {
             respond(false, null)
@@ -3886,6 +3946,24 @@ fun BrowserApp(
             jsPromptRequest = JsPromptState(
                 kind, title, message, defaultValue, respond
             )
+        }
+    }
+
+    // Gecko value-picker prompts (v0.290.0): same one-dialog
+    // stage as the JS prompt above — a picker arriving while any
+    // page dialog owns the stage is cancelled at once rather
+    // than queued, so no page waits forever and no two pickers
+    // can interleave.
+    geckoPickerPromptHandler = { request, respond ->
+        if (pickerPromptRequest != null || jsPromptRequest != null ||
+            authPromptRequest != null || sslPromptRequest != null ||
+            geckoClipboardPermission != null ||
+            sitePermissionPrompt != null ||
+            pageContextMenu != null || geckoSelectionMenu != null
+        ) {
+            respond(null)
+        } else {
+            pickerPromptRequest = PickerPromptState(request, respond)
         }
     }
 
@@ -3897,6 +3975,7 @@ fun BrowserApp(
     httpAuthHandler = { info, respond ->
         if (authPromptRequest != null || jsPromptRequest != null ||
             sslPromptRequest != null || geckoClipboardPermission != null ||
+            pickerPromptRequest != null ||
             pageContextMenu != null || geckoSelectionMenu != null
         ) {
             respond(null, null)
@@ -3911,6 +3990,7 @@ fun BrowserApp(
     sslErrorHandler = { failedUrl, description, respond ->
         if (sslPromptRequest != null || authPromptRequest != null ||
             jsPromptRequest != null || geckoClipboardPermission != null ||
+            pickerPromptRequest != null ||
             sitePermissionPrompt != null ||
             pageContextMenu != null || geckoSelectionMenu != null
         ) {
@@ -4082,6 +4162,12 @@ fun BrowserApp(
                 // Engine already gone; nothing left to answer.
             }
             jsPromptRequest = null
+            try {
+                pickerPromptRequest?.respond?.invoke(null)
+            } catch (t: Throwable) {
+                // Engine already gone; nothing left to answer.
+            }
+            pickerPromptRequest = null
             try {
                 authPromptRequest?.respond?.invoke(null, null)
             } catch (t: Throwable) {
@@ -4340,11 +4426,12 @@ fun BrowserApp(
     // still the active one, denying cleanly otherwise).
     LaunchedEffect(
         jsPromptRequest, authPromptRequest, sslPromptRequest,
-        sitePermissionPrompt,
+        sitePermissionPrompt, pickerPromptRequest,
         pageContextMenu, geckoSelectionMenu
     ) {
         if (jsPromptRequest == null && authPromptRequest == null &&
             sslPromptRequest == null && sitePermissionPrompt == null &&
+            pickerPromptRequest == null &&
             pageContextMenu == null && geckoSelectionMenu == null
         ) {
             promoteNextSitePermissionPrompt()
@@ -6658,6 +6745,541 @@ fun BrowserApp(
                 }
             }
         )
+    }
+
+    // Gecko value-picker prompts (v0.290.0): a <select> dropdown,
+    // a date/time input or a color input in a Firefox tab, shown
+    // with real Material 3 pickers (AlertDialog / DatePicker /
+    // TimePicker). Every exit path answers the page exactly
+    // once: the state is cleared before the answer runs, so no
+    // path can answer twice — the JS prompt's contract above.
+    val pickerPrompt = pickerPromptRequest
+    if (pickerPrompt != null) {
+        val request = pickerPrompt.request
+        fun answerPicker(values: List<String>?) {
+            pickerPromptRequest = null
+            pickerPrompt.respond(values)
+        }
+        when (request.kind) {
+            GeckoPickerKind.CHOICE_SINGLE,
+            GeckoPickerKind.CHOICE_MULTIPLE -> {
+                val multiple =
+                    request.kind == GeckoPickerKind.CHOICE_MULTIPLE
+                var selectedIds by remember(pickerPrompt) {
+                    mutableStateOf(
+                        request.choices
+                            .filter {
+                                it.selected && !it.group && !it.separator
+                            }
+                            .map { it.id }
+                            .toSet()
+                    )
+                }
+                AlertDialog(
+                    onDismissRequest = { answerPicker(null) },
+                    title = {
+                        Text(request.title.ifBlank { "请选择" })
+                    },
+                    text = {
+                        LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                            if (request.message.isNotBlank()) {
+                                item {
+                                    Text(
+                                        request.message,
+                                        modifier = Modifier
+                                            .padding(bottom = 8.dp)
+                                    )
+                                }
+                            }
+                            items(request.choices) { row ->
+                                when {
+                                    row.separator -> HorizontalDivider(
+                                        modifier = Modifier
+                                            .padding(vertical = 4.dp)
+                                    )
+                                    row.group -> Text(
+                                        row.label,
+                                        style = MaterialTheme.typography
+                                            .titleSmall,
+                                        color = MaterialTheme.colorScheme
+                                            .primary,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(
+                                                start = 16.dp, top = 12.dp,
+                                                end = 16.dp, bottom = 4.dp
+                                            )
+                                    )
+                                    else -> ListItem(
+                                        headlineContent = {
+                                            Text(
+                                                row.label,
+                                                color = if (row.disabled) {
+                                                    MaterialTheme.colorScheme
+                                                        .onSurfaceVariant
+                                                } else {
+                                                    Color.Unspecified
+                                                }
+                                            )
+                                        },
+                                        trailingContent = {
+                                            if (multiple) {
+                                                Checkbox(
+                                                    checked =
+                                                        row.id in selectedIds,
+                                                    onCheckedChange = null,
+                                                    enabled = !row.disabled
+                                                )
+                                            } else {
+                                                RadioButton(
+                                                    selected =
+                                                        row.id in selectedIds,
+                                                    onClick = null,
+                                                    enabled = !row.disabled
+                                                )
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable(
+                                                enabled = !row.disabled
+                                            ) {
+                                                if (multiple) {
+                                                    selectedIds =
+                                                        if (row.id in
+                                                            selectedIds
+                                                        ) {
+                                                            selectedIds -
+                                                                row.id
+                                                        } else {
+                                                            selectedIds +
+                                                                row.id
+                                                        }
+                                                } else {
+                                                    answerPicker(
+                                                        listOf(row.id)
+                                                    )
+                                                }
+                                            }
+                                    )
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        if (multiple) {
+                            Button(
+                                onClick = {
+                                    answerPicker(selectedIds.toList())
+                                }
+                            ) {
+                                Text("确定")
+                            }
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { answerPicker(null) }) {
+                            Text("取消")
+                        }
+                    }
+                )
+            }
+            GeckoPickerKind.DATE,
+            GeckoPickerKind.MONTH,
+            GeckoPickerKind.WEEK -> {
+                val initial = remember(pickerPrompt) {
+                    parseGeckoDateTime(request.kind, request.defaultValue)
+                }
+                fun partsToMillis(
+                    parts: GeckoDateTimeParts
+                ): Long = java.time.LocalDate.of(
+                    parts.year, parts.month, parts.day
+                ).atStartOfDay(java.time.ZoneOffset.UTC)
+                    .toInstant().toEpochMilli()
+                // The input's own min/max bound the calendar when
+                // they parse (WEEK bounds name a whole week, MONTH
+                // bounds a whole month — widened to their edges).
+                val minMillis = request.minValue
+                    .takeIf { it.isNotBlank() }
+                    ?.let {
+                        partsToMillis(
+                            parseGeckoDateTime(request.kind, it)
+                        )
+                    }
+                val maxMillis = request.maxValue
+                    .takeIf { it.isNotBlank() }
+                    ?.let {
+                        val p = parseGeckoDateTime(request.kind, it)
+                        val lastDay = when (request.kind) {
+                            GeckoPickerKind.MONTH -> p.copy(
+                                day = java.time.YearMonth.of(
+                                    p.year, p.month
+                                ).lengthOfMonth()
+                            )
+                            GeckoPickerKind.WEEK -> {
+                                val monday = java.time.LocalDate.of(
+                                    p.year, p.month, p.day
+                                ).plusDays(6)
+                                p.copy(
+                                    year = monday.year,
+                                    month = monday.monthValue,
+                                    day = monday.dayOfMonth
+                                )
+                            }
+                            else -> p
+                        }
+                        partsToMillis(lastDay)
+                    }
+                val dateState = rememberDatePickerState(
+                    initialSelectedDateMillis = partsToMillis(initial),
+                    selectableDates = object : SelectableDates {
+                        override fun isSelectableDate(
+                            utcTimeMillis: Long
+                        ): Boolean =
+                            (minMillis == null ||
+                                utcTimeMillis >= minMillis) &&
+                                (maxMillis == null ||
+                                    utcTimeMillis <= maxMillis)
+                    }
+                )
+                DatePickerDialog(
+                    onDismissRequest = { answerPicker(null) },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                val millis = dateState.selectedDateMillis
+                                if (millis == null) {
+                                    answerPicker(null)
+                                } else {
+                                    val date = java.time.Instant
+                                        .ofEpochMilli(millis)
+                                        .atZone(java.time.ZoneOffset.UTC)
+                                        .toLocalDate()
+                                    answerPicker(
+                                        listOf(
+                                            formatGeckoDateTime(
+                                                request.kind,
+                                                initial.copy(
+                                                    year = date.year,
+                                                    month = date.monthValue,
+                                                    day = date.dayOfMonth
+                                                )
+                                            )
+                                        )
+                                    )
+                                }
+                            }
+                        ) {
+                            Text("确定")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { answerPicker(null) }) {
+                            Text("取消")
+                        }
+                    }
+                ) {
+                    DatePicker(state = dateState, showModeToggle = false)
+                    if (request.kind == GeckoPickerKind.MONTH) {
+                        Text(
+                            "只取年月，选哪一天都可以。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                            modifier = Modifier.padding(
+                                start = 24.dp, end = 24.dp, bottom = 12.dp
+                            )
+                        )
+                    }
+                    if (request.kind == GeckoPickerKind.WEEK) {
+                        Text(
+                            "取所选日期所在的那一周（周一起算）。",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme
+                                .onSurfaceVariant,
+                            modifier = Modifier.padding(
+                                start = 24.dp, end = 24.dp, bottom = 12.dp
+                            )
+                        )
+                    }
+                }
+            }
+            GeckoPickerKind.TIME -> {
+                val initial = remember(pickerPrompt) {
+                    parseGeckoDateTime(request.kind, request.defaultValue)
+                }
+                val timeState = rememberTimePickerState(
+                    initialHour = initial.hour,
+                    initialMinute = initial.minute,
+                    is24Hour = true
+                )
+                AlertDialog(
+                    onDismissRequest = { answerPicker(null) },
+                    title = {
+                        Text(request.title.ifBlank { "选择时间" })
+                    },
+                    text = { TimePicker(state = timeState) },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                answerPicker(
+                                    listOf(
+                                        formatGeckoDateTime(
+                                            GeckoPickerKind.TIME,
+                                            initial.copy(
+                                                hour = timeState.hour,
+                                                minute = timeState.minute
+                                            )
+                                        )
+                                    )
+                                )
+                            }
+                        ) {
+                            Text("确定")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { answerPicker(null) }) {
+                            Text("取消")
+                        }
+                    }
+                )
+            }
+            GeckoPickerKind.DATETIME -> {
+                val initial = remember(pickerPrompt) {
+                    parseGeckoDateTime(request.kind, request.defaultValue)
+                }
+                var step by remember(pickerPrompt) {
+                    mutableStateOf(0)
+                }
+                val dateState = rememberDatePickerState(
+                    initialSelectedDateMillis = java.time.LocalDate.of(
+                        initial.year, initial.month, initial.day
+                    ).atStartOfDay(java.time.ZoneOffset.UTC)
+                        .toInstant().toEpochMilli()
+                )
+                val timeState = rememberTimePickerState(
+                    initialHour = initial.hour,
+                    initialMinute = initial.minute,
+                    is24Hour = true
+                )
+                AlertDialog(
+                    onDismissRequest = { answerPicker(null) },
+                    title = {
+                        Text(
+                            request.title.ifBlank {
+                                if (step == 0) "选择日期" else "选择时间"
+                            }
+                        )
+                    },
+                    text = {
+                        if (step == 0) {
+                            DatePicker(
+                                state = dateState, showModeToggle = false
+                            )
+                        } else {
+                            TimePicker(state = timeState)
+                        }
+                    },
+                    confirmButton = {
+                        if (step == 0) {
+                            Button(onClick = { step = 1 }) {
+                                Text("下一步")
+                            }
+                        } else {
+                            Button(
+                                onClick = {
+                                    val millis =
+                                        dateState.selectedDateMillis
+                                    if (millis == null) {
+                                        answerPicker(null)
+                                    } else {
+                                        val date = java.time.Instant
+                                            .ofEpochMilli(millis)
+                                            .atZone(
+                                                java.time.ZoneOffset.UTC
+                                            )
+                                            .toLocalDate()
+                                        answerPicker(
+                                            listOf(
+                                                formatGeckoDateTime(
+                                                    GeckoPickerKind.DATETIME,
+                                                    initial.copy(
+                                                        year = date.year,
+                                                        month =
+                                                            date.monthValue,
+                                                        day =
+                                                            date.dayOfMonth,
+                                                        hour =
+                                                            timeState.hour,
+                                                        minute =
+                                                            timeState.minute
+                                                    )
+                                                )
+                                            )
+                                        )
+                                    }
+                                }
+                            ) {
+                                Text("确定")
+                            }
+                        }
+                    },
+                    dismissButton = {
+                        if (step == 1) {
+                            TextButton(onClick = { step = 0 }) {
+                                Text("上一步")
+                            }
+                        } else {
+                            TextButton(onClick = { answerPicker(null) }) {
+                                Text("取消")
+                            }
+                        }
+                    }
+                )
+            }
+            GeckoPickerKind.COLOR -> {
+                var colorText by remember(pickerPrompt) {
+                    mutableStateOf(
+                        normalizeGeckoColor(request.defaultValue)
+                            ?: "#000000"
+                    )
+                }
+                val parsedColor = normalizeGeckoColor(colorText)
+                AlertDialog(
+                    onDismissRequest = { answerPicker(null) },
+                    title = {
+                        Text(request.title.ifBlank { "选择颜色" })
+                    },
+                    text = {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        if (parsedColor != null) {
+                                            Color(
+                                                android.graphics.Color
+                                                    .parseColor(parsedColor)
+                                            )
+                                        } else {
+                                            Color.Transparent
+                                        }
+                                    )
+                                    .border(
+                                        1.dp,
+                                        MaterialTheme.colorScheme.outline,
+                                        RoundedCornerShape(8.dp)
+                                    )
+                            )
+                            OutlinedTextField(
+                                value = colorText,
+                                onValueChange = { colorText = it },
+                                label = { Text("颜色值") },
+                                placeholder = { Text("#RRGGBB") },
+                                isError = parsedColor == null,
+                                supportingText = if (parsedColor == null) {
+                                    {
+                                        Text("请输入 #RRGGBB 格式的颜色值")
+                                    }
+                                } else {
+                                    null
+                                },
+                                singleLine = true,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 12.dp)
+                            )
+                            if (request.predefinedColors.isNotEmpty()) {
+                                LazyVerticalGrid(
+                                    columns = GridCells.Fixed(6),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(top = 12.dp)
+                                        .heightIn(max = 176.dp),
+                                    horizontalArrangement =
+                                        Arrangement.spacedBy(8.dp),
+                                    verticalArrangement =
+                                        Arrangement.spacedBy(8.dp)
+                                ) {
+                                    gridItems(
+                                        request.predefinedColors
+                                    ) { swatch ->
+                                        val normalized =
+                                            normalizeGeckoColor(swatch)
+                                        if (normalized != null) {
+                                            val isSelected =
+                                                parsedColor == normalized
+                                            Box(
+                                                modifier = Modifier
+                                                    .aspectRatio(1f)
+                                                    .clip(CircleShape)
+                                                    .background(
+                                                        Color(
+                                                            android.graphics
+                                                                .Color
+                                                                .parseColor(
+                                                                    normalized
+                                                                )
+                                                        )
+                                                    )
+                                                    .border(
+                                                        width = if (
+                                                            isSelected
+                                                        ) {
+                                                            3.dp
+                                                        } else {
+                                                            1.dp
+                                                        },
+                                                        color = if (
+                                                            isSelected
+                                                        ) {
+                                                            MaterialTheme
+                                                                .colorScheme
+                                                                .primary
+                                                        } else {
+                                                            MaterialTheme
+                                                                .colorScheme
+                                                                .outline
+                                                        },
+                                                        shape = CircleShape
+                                                    )
+                                                    .clickable {
+                                                        colorText = normalized
+                                                    }
+                                                    .semantics {
+                                                        contentDescription =
+                                                            "颜色 $normalized"
+                                                    }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        Button(
+                            onClick = {
+                                parsedColor?.let {
+                                    answerPicker(listOf(it))
+                                }
+                            },
+                            enabled = parsedColor != null
+                        ) {
+                            Text("确定")
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { answerPicker(null) }) {
+                            Text("取消")
+                        }
+                    }
+                )
+            }
+        }
     }
 
     // HTTP Basic-auth dialog (both engines share this one). The user
@@ -20048,6 +20670,11 @@ private fun SettingsScreen(
     var showDiagnostics by remember { mutableStateOf(false) }
     var textZoom by remember(refreshTick) { mutableStateOf(store.textZoomPercent) }
     var webDark by remember(refreshTick) { mutableStateOf(store.webDarkMode) }
+    // Gecko force-zoom switch (v0.290.0): Store-backed like the
+    // states above; toggling replays onto the live Gecko runtime.
+    var geckoForceZoom by remember(refreshTick) {
+        mutableStateOf(store.geckoForceZoomEnabled)
+    }
     var startupRestore by remember(refreshTick) { mutableStateOf(store.startupRestore) }
     var httpsFirst by remember(refreshTick) {
         mutableStateOf(store.httpsFirstEnabled)
@@ -20867,6 +21494,33 @@ private fun SettingsScreen(
                     }
                 )
             }
+            item {
+                // Gecko force zoom (v0.290.0): default OFF (the
+                // user set this when ordering the feature). The
+                // Store write lands first, then the live runtime
+                // is replayed from the persisted value.
+                ListItem(
+                    headlineContent = { Text("强制缩放") },
+                    supportingContent = {
+                        Text("网页不让放大时也能双指放大；只对火狐内核有效。")
+                    },
+                    trailingContent = {
+                        Switch(
+                            checked = geckoForceZoom,
+                            onCheckedChange = {
+                                geckoForceZoom = it
+                                store.geckoForceZoomEnabled = it
+                                GeckoHolder.applyForceUserScalable(
+                                    settingsContext
+                                )
+                            },
+                            modifier = Modifier.semantics {
+                                contentDescription = "强制缩放"
+                            }
+                        )
+                    }
+                )
+            }
             item { GroupDivider() }
             item {
                 Text("阅读模式", style = MaterialTheme.typography.titleMedium)
@@ -21074,6 +21728,18 @@ private fun SettingsScreen(
                             headlineContent = { Text("网页翻译") },
                             supportingContent = {
                                 Text("在设备本地翻译，语言包按需下载，网页内容不发给服务器")
+                            }
+                        )
+                        ListItem(
+                            headlineContent = { Text("网页表单选择控件") },
+                            supportingContent = {
+                                Text("下拉、日期、时间、颜色在火狐标签里也能选")
+                            }
+                        )
+                        ListItem(
+                            headlineContent = { Text("强制缩放") },
+                            supportingContent = {
+                                Text("设置 → 外观 → 显示 里可开，默认关；网页锁死字号时也能双指放大")
                             }
                         )
                         ListItem(

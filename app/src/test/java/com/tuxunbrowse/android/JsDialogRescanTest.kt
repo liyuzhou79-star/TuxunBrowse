@@ -35,9 +35,11 @@ import java.io.File
  *   input show no picker at all and their value can never be
  *   changed. Same family as the v0.263.0 beforeunload trap —
  *   the engine hands the whole UI to the app, so an unwired
- *   prompt is a dead control, not a missing dialog. Answering
- *   them needs picker UIs the app does not have; recorded in
- *   the checkpoint as a pending decision, NOT wired here.
+ *   prompt is a dead control, not a missing dialog. (That was
+ *   the v0.265.0 state; v0.290.0 wired all three with real
+ *   Material 3 pickers on the user's order — see
+ *   GeckoPickerPromptTest. The paragraph above stays as the
+ *   record of why they were dead controls.)
  *
  * What landed: the engine hands every prompt a title
  * (BasePrompt.title — PromptController fills it from the
@@ -90,8 +92,10 @@ class JsDialogRescanTest {
         val tc = tabControllerSource()
         // All five JS-prompt overrides (alert, button,
         // before-unload, repost, text) hand BasePrompt.title to
-        // the dialog; before v0.265.0 none of them did.
-        assertEquals(5, occurrences(tc, "prompt.title.orEmpty()"))
+        // the dialog; before v0.265.0 none of them did. The
+        // three value pickers wired in v0.290.0 forward it the
+        // same way, so the count is eight.
+        assertEquals(8, occurrences(tc, "prompt.title.orEmpty()"))
         // The handler contract carries the title as its own
         // argument, between the kind and the message.
         assertTrue(
@@ -115,14 +119,22 @@ class JsDialogRescanTest {
     }
 
     @Test
-    fun unwiredPromptTypesStayUnwiredPendingDecision() {
+    fun pickerPromptsWiredRestStayUnwired() {
         val tc = tabControllerSource()
-        // Recorded in the checkpoint (v0.265.0): these need
-        // picker UIs the app does not have. Pinning the absence
-        // keeps the decision visible — wiring one must update
-        // this test and the checkpoint together.
+        // v0.290.0 wired the three value pickers the user
+        // ordered (choice / date-time / color — the checkpoint's
+        // recorded item ⑰, closed by that release); each is
+        // overridden exactly once. The remaining prompt types
+        // still have no wiring and stay pinned at zero.
         for (name in listOf(
-            "onChoicePrompt", "onDateTimePrompt", "onColorPrompt",
+            "onChoicePrompt", "onDateTimePrompt", "onColorPrompt"
+        )) {
+            assertEquals(
+                "picker override count drifted: $name",
+                1, occurrences(tc, "override fun $name")
+            )
+        }
+        for (name in listOf(
             "onPopupPrompt", "onSharePrompt",
             "onSelectIdentityCredentialProvider",
             "onSelectIdentityCredentialAccount",

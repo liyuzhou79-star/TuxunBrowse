@@ -42,6 +42,7 @@ class FullBackupRoundTripAuditTest {
             startupRestore = false,
             themeMode = ThemeMode.DARK,
             webDarkMode = true,
+            geckoForceZoomEnabled = true,
             readerFontSize = ReaderFontSize.LARGE,
             readerBackground = ReaderBackground.BEIGE,
             httpsFirstEnabled = false,
@@ -64,7 +65,7 @@ class FullBackupRoundTripAuditTest {
         )
         val data = parseBackup(json)!!
         assertEquals(settings, data.settings)
-        assertEquals(20, data.settings.overwriteSummary().size)
+        assertEquals(21, data.settings.overwriteSummary().size)
         assertEquals(listOf("compat.example"), data.compatSites)
         assertEquals(listOf("desk.example"), data.desktopSites)
         assertEquals(listOf("工作", "空夹"), data.bookmarkFolders)

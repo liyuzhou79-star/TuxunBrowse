@@ -83,6 +83,8 @@ object GeckoHolder {
             // Firefox-side tracker protection and privacy signals,
             // honouring the user's saved choices (v0.92.0).
             applyPrivacySettings(context)
+            // The user's saved force-zoom choice (v0.290.0).
+            applyForceUserScalable(context)
             // Apply the user's saved text size (Store key "text_zoom").
             try {
                 val zoom = context.getSharedPreferences(
@@ -193,6 +195,35 @@ object GeckoHolder {
         }
     }
 
+    /**
+     * Apply the user's force-zoom choice to the Gecko runtime
+     * (v0.290.0), read straight from the shared preferences like
+     * [applyPrivacySettings], so it works at runtime creation
+     * without a Store instance. GeckoRuntimeSettings.setForce-
+     * UserScalableEnabled is a real runtime-level API in the
+     * pinned 132 AAR (verified with javap; the underlying pref
+     * "browser.ui.zoom.force-user-scalable" defaults to false):
+     * on, pages that forbid zooming can be pinch-zoomed anyway;
+     * off, the engine factory behaviour is pinned explicitly.
+     * The settings page calls this again whenever the switch
+     * flips; a runtime that does not exist yet picks the value
+     * up in [ensure]. Runtime-level means every Gecko tab
+     * shares the one posture — there is no per-session form.
+     */
+    fun applyForceUserScalable(context: Context) {
+        val rt = runtime ?: return
+        try {
+            val prefs = context.getSharedPreferences(
+                "tuxunbrowse", Context.MODE_PRIVATE
+            )
+            rt.settings.setForceUserScalableEnabled(
+                prefs.getBoolean("gecko_force_zoom", false)
+            )
+        } catch (t: Throwable) {
+            // Force zoom is best-effort only.
+        }
+    }
+
     /** GeckoRuntimeSettings.setFontSizeFactor, verified in the 132 AAR. */
     fun applyFontSizeFactor(factor: Float) {
         try {
@@ -285,6 +316,216 @@ data class HttpAuthRequestInfo(
     val previousFailed: Boolean = false,
     val isProxy: Boolean = false
 )
+
+/** Which value picker a Gecko prompt asks for (v0.290.0). */
+enum class GeckoPickerKind {
+    CHOICE_SINGLE, CHOICE_MULTIPLE, DATE, MONTH, WEEK, TIME,
+    DATETIME, COLOR
+}
+
+/**
+ * One row of a Gecko choice prompt (<select>), flattened for the
+ * app's dialog: a choice carrying nested items (an <optgroup>)
+ * becomes a [group] header row followed by its children; a
+ * separator choice becomes a [separator] row. Neither is
+ * selectable. [id] is the engine's own choice id — the answer
+ * contract (verified in the pinned 132 AAR bytecode: the confirm
+ * bundle carries a "choices" string array) is by id.
+ */
+data class GeckoChoiceRow(
+    val id: String,
+    val label: String,
+    val disabled: Boolean,
+    val selected: Boolean,
+    val group: Boolean,
+    val separator: Boolean
+)
+
+/**
+ * A value-picker prompt from a Gecko page (v0.290.0): a <select>
+ * dropdown, a date/time input or a color input. GeckoView hands
+ * the whole UI to the app through PromptDelegate; until this
+ * version the three callbacks were not overridden and their
+ * default null result was read by the engine as "no answer", so
+ * these controls were dead in a Firefox tab. The fields are the
+ * prompt's own, normalised: [choices] only for the CHOICE kinds,
+ * [defaultValue]/[minValue]/[maxValue]/[stepValue] for the
+ * date/time kinds (the input element's value strings, in the
+ * element's own format), [predefinedColors] only for COLOR. The
+ * answer travels back as a list of strings — the chosen choice
+ * ids, or a single formatted value — or null for "cancelled".
+ */
+data class GeckoPickerRequest(
+    val kind: GeckoPickerKind,
+    val title: String,
+    val message: String,
+    val choices: List<GeckoChoiceRow>,
+    val defaultValue: String,
+    val minValue: String,
+    val maxValue: String,
+    val stepValue: String,
+    val predefinedColors: List<String>
+)
+
+/** Flatten a Gecko choice tree into dialog rows (see [GeckoChoiceRow]). */
+internal fun flattenGeckoChoices(
+    choices: Array<PromptDelegate.ChoicePrompt.Choice>
+): List<GeckoChoiceRow> {
+    val rows = mutableListOf<GeckoChoiceRow>()
+    for (choice in choices) {
+        val items = choice.items
+        if (items != null && items.isNotEmpty()) {
+            rows += GeckoChoiceRow(
+                id = "", label = choice.label.orEmpty(),
+                disabled = true, selected = false,
+                group = true, separator = false
+            )
+            for (item in items) {
+                rows += GeckoChoiceRow(
+                    id = item.id.orEmpty(),
+                    label = item.label.orEmpty(),
+                    disabled = item.disabled,
+                    selected = item.selected,
+                    group = false, separator = item.separator
+                )
+            }
+        } else {
+            rows += GeckoChoiceRow(
+                id = choice.id.orEmpty(),
+                label = choice.label.orEmpty(),
+                disabled = choice.disabled,
+                selected = choice.selected,
+                group = false, separator = choice.separator
+            )
+        }
+    }
+    return rows
+}
+
+/** The parts of a date/time input value, for the picker dialogs. */
+internal data class GeckoDateTimeParts(
+    val year: Int,
+    val month: Int,
+    val day: Int,
+    val hour: Int,
+    val minute: Int,
+    val second: Int
+)
+
+/**
+ * Parse a date/time input value string into parts for the
+ * picker, falling back to [now] for anything unparseable (an
+ * empty default value is the common case). WEEK values name an
+ * ISO week ("2024-W07"); the parts carry that week's Monday.
+ */
+internal fun parseGeckoDateTime(
+    kind: GeckoPickerKind,
+    value: String,
+    now: java.time.LocalDateTime = java.time.LocalDateTime.now()
+): GeckoDateTimeParts {
+    val fallback = GeckoDateTimeParts(
+        now.year, now.monthValue, now.dayOfMonth,
+        now.hour, now.minute, 0
+    )
+    val v = value.trim()
+    if (v.isEmpty()) return fallback
+    return try {
+        when (kind) {
+            GeckoPickerKind.DATE -> {
+                val d = java.time.LocalDate.parse(v)
+                fallback.copy(
+                    year = d.year, month = d.monthValue,
+                    day = d.dayOfMonth
+                )
+            }
+            GeckoPickerKind.MONTH -> {
+                val ym = java.time.YearMonth.parse(v)
+                fallback.copy(year = ym.year, month = ym.monthValue, day = 1)
+            }
+            GeckoPickerKind.WEEK -> {
+                val m = Regex("""(\d{4})-W(\d{1,2})""").matchEntire(v)
+                    ?: return fallback
+                val monday = java.time.LocalDate.of(
+                    m.groupValues[1].toInt(), 1, 4
+                ).with(
+                    java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR,
+                    m.groupValues[2].toLong()
+                ).with(java.time.temporal.ChronoField.DAY_OF_WEEK, 1)
+                fallback.copy(
+                    year = monday.year, month = monday.monthValue,
+                    day = monday.dayOfMonth
+                )
+            }
+            GeckoPickerKind.TIME -> {
+                val t = java.time.LocalTime.parse(
+                    if (v.length == 5) "$v:00" else v
+                )
+                fallback.copy(
+                    hour = t.hour, minute = t.minute, second = t.second
+                )
+            }
+            GeckoPickerKind.DATETIME -> {
+                val dt = java.time.LocalDateTime.parse(
+                    if (v.length == 16) "$v:00" else v
+                )
+                GeckoDateTimeParts(
+                    dt.year, dt.monthValue, dt.dayOfMonth,
+                    dt.hour, dt.minute, dt.second
+                )
+            }
+            else -> fallback
+        }
+    } catch (t: Throwable) {
+        fallback
+    }
+}
+
+/**
+ * Format picker parts back into the value string the engine
+ * expects for [kind] (the input element's own format). Seconds
+ * ride along only when non-zero: "13:45" and "13:45:00" are the
+ * same value to the element, and the pickers have no seconds
+ * field to edit.
+ */
+internal fun formatGeckoDateTime(
+    kind: GeckoPickerKind,
+    parts: GeckoDateTimeParts
+): String {
+    val date = java.time.LocalDate.of(parts.year, parts.month, parts.day)
+    val time = if (parts.second != 0) {
+        "%02d:%02d:%02d".format(parts.hour, parts.minute, parts.second)
+    } else {
+        "%02d:%02d".format(parts.hour, parts.minute)
+    }
+    return when (kind) {
+        GeckoPickerKind.DATE -> date.toString()
+        GeckoPickerKind.MONTH ->
+            "%04d-%02d".format(parts.year, parts.month)
+        GeckoPickerKind.WEEK -> "%04d-W%02d".format(
+            date.get(java.time.temporal.IsoFields.WEEK_BASED_YEAR),
+            date.get(java.time.temporal.IsoFields.WEEK_OF_WEEK_BASED_YEAR)
+        )
+        GeckoPickerKind.TIME -> time
+        GeckoPickerKind.DATETIME -> "${date}T$time"
+        else -> date.toString()
+    }
+}
+
+/**
+ * Normalise a color value to the "#rrggbb" form the engine
+ * expects: accepts "#rgb", "rgb", "#rrggbb" and "rrggbb" in any
+ * case; anything else is null (not a color).
+ */
+internal fun normalizeGeckoColor(raw: String): String? {
+    val hex = raw.trim().removePrefix("#")
+    val digits = "0123456789abcdefABCDEF"
+    if (hex.isEmpty() || !hex.all { it in digits }) return null
+    return when (hex.length) {
+        6 -> "#" + hex.lowercase()
+        3 -> "#" + hex.map { "$it$it" }.joinToString("").lowercase()
+        else -> null
+    }
+}
 
 /**
  * A text-selection action request from a Gecko page (v0.43.0).
@@ -946,6 +1187,15 @@ class BrowserTab(
     private val onGeckoJsPrompt: (
         GeckoJsPromptKind, String, String, String, (Boolean, String?) -> Unit
     ) -> Unit = { _, _, _, _, respond -> respond(false, null) },
+    // Value-picker prompts from a Gecko page (v0.290.0): a
+    // <select> dropdown, a date/time input or a color input.
+    // The app shows the picker and answers with the chosen
+    // values (choice ids, or one formatted value), or null for
+    // "cancelled". The default cancels so a page is never left
+    // waiting.
+    private val onGeckoPickerPrompt: (
+        GeckoPickerRequest, (List<String>?) -> Unit
+    ) -> Unit = { _, respond -> respond(null) },
     private val onGeckoAndroidPermissions: (
         Array<String>, PermissionDelegate.Callback
     ) -> Unit = { _, callback -> callback.reject() },
@@ -4319,14 +4569,15 @@ class BrowserTab(
         // the identity-credential prompts read a null result as a
         // dismissal, which is the only honest answer this app has;
         // a blocked popup stays blocked; navigator.share reads null
-        // as the standard AbortError. But onChoicePrompt,
+        // as the standard AbortError. onChoicePrompt,
         // onDateTimePrompt and onColorPrompt also default to null,
         // and their engine consumers read that as "no answer", so
         // <select> dropdowns and date/time/color inputs in a Gecko
-        // tab currently show no picker at all and their value can
-        // never be changed — recorded in the checkpoint as a
-        // pending decision, since answering them needs picker UIs
-        // this app does not have yet. Every prompt below also
+        // tab showed no picker at all and their value could never
+        // be changed — until v0.290.0, which wires all three to
+        // real Material 3 pickers on the app side (the user
+        // approved building the picker UIs; the JsDialogRescanTest
+        // pin moved with the wiring). Every prompt below also
         // forwards BasePrompt.title (the engine's own attribution
         // for the asking page) to the dialog since v0.265.0; before
         // that it was dropped and the dialog showed only a generic
@@ -4521,6 +4772,163 @@ class BrowserTab(
                                 prompt.confirm(text ?: "")
                             } else {
                                 prompt.dismiss()
+                            }
+                        )
+                    } catch (t: Throwable) {
+                        // Already answered; nothing left to do.
+                    }
+                }
+                return result
+            }
+
+            override fun onChoicePrompt(
+                s: GeckoSession,
+                prompt: PromptDelegate.ChoicePrompt
+            ): GeckoResult<PromptDelegate.PromptResponse> {
+                // A <select> dropdown (v0.290.0). Verified against
+                // the pinned 132 AAR with javap: ChoicePrompt has
+                // public message/type/choices; Type MENU=1,
+                // SINGLE=2, MULTIPLE=3; the confirm bundle carries
+                // a "choices" string array of choice ids (read off
+                // the bytecode), so the app answers with ids —
+                // confirm(String) for a single pick,
+                // confirm(String[]) for a multiple one, dismiss()
+                // for a cancel. MENU is the engine's context-menu
+                // form of the same prompt and takes the single
+                // answer too.
+                val result = GeckoResult<PromptDelegate.PromptResponse>()
+                val multiple = prompt.type ==
+                    PromptDelegate.ChoicePrompt.Type.MULTIPLE
+                onGeckoPickerPrompt(
+                    GeckoPickerRequest(
+                        kind = if (multiple) {
+                            GeckoPickerKind.CHOICE_MULTIPLE
+                        } else {
+                            GeckoPickerKind.CHOICE_SINGLE
+                        },
+                        title = prompt.title.orEmpty(),
+                        message = prompt.message ?: "",
+                        choices = flattenGeckoChoices(
+                            prompt.choices ?: emptyArray()
+                        ),
+                        defaultValue = "",
+                        minValue = "",
+                        maxValue = "",
+                        stepValue = "",
+                        predefinedColors = emptyList()
+                    )
+                ) { ids ->
+                    try {
+                        result.complete(
+                            when {
+                                ids == null -> prompt.dismiss()
+                                multiple ->
+                                    prompt.confirm(ids.toTypedArray())
+                                ids.isEmpty() -> prompt.dismiss()
+                                else -> prompt.confirm(ids.first())
+                            }
+                        )
+                    } catch (t: Throwable) {
+                        // Already answered; nothing left to do.
+                    }
+                }
+                return result
+            }
+
+            override fun onDateTimePrompt(
+                s: GeckoSession,
+                prompt: PromptDelegate.DateTimePrompt
+            ): GeckoResult<PromptDelegate.PromptResponse> {
+                // A date/time input (v0.290.0). Verified against
+                // the pinned 132 AAR with javap: DateTimePrompt
+                // has public type/defaultValue/minValue/maxValue/
+                // stepValue; Type DATE=1, MONTH=2, WEEK=3,
+                // TIME=4, DATETIME_LOCAL=5; confirm(String) takes
+                // the value in the input element's own format
+                // (the "datetime" bundle key), dismiss() cancels.
+                // An unknown type is cancelled at once rather
+                // than shown a picker that cannot answer it.
+                val kind = when (prompt.type) {
+                    PromptDelegate.DateTimePrompt.Type.DATE ->
+                        GeckoPickerKind.DATE
+                    PromptDelegate.DateTimePrompt.Type.MONTH ->
+                        GeckoPickerKind.MONTH
+                    PromptDelegate.DateTimePrompt.Type.WEEK ->
+                        GeckoPickerKind.WEEK
+                    PromptDelegate.DateTimePrompt.Type.TIME ->
+                        GeckoPickerKind.TIME
+                    PromptDelegate.DateTimePrompt.Type.DATETIME_LOCAL ->
+                        GeckoPickerKind.DATETIME
+                    else -> null
+                }
+                val result = GeckoResult<PromptDelegate.PromptResponse>()
+                if (kind == null) {
+                    try {
+                        result.complete(prompt.dismiss())
+                    } catch (t: Throwable) {
+                        // Already answered; nothing left to do.
+                    }
+                    return result
+                }
+                onGeckoPickerPrompt(
+                    GeckoPickerRequest(
+                        kind = kind,
+                        title = prompt.title.orEmpty(),
+                        message = "",
+                        choices = emptyList(),
+                        defaultValue = prompt.defaultValue ?: "",
+                        minValue = prompt.minValue ?: "",
+                        maxValue = prompt.maxValue ?: "",
+                        stepValue = prompt.stepValue ?: "",
+                        predefinedColors = emptyList()
+                    )
+                ) { values ->
+                    try {
+                        result.complete(
+                            if (values.isNullOrEmpty()) {
+                                prompt.dismiss()
+                            } else {
+                                prompt.confirm(values.first())
+                            }
+                        )
+                    } catch (t: Throwable) {
+                        // Already answered; nothing left to do.
+                    }
+                }
+                return result
+            }
+
+            override fun onColorPrompt(
+                s: GeckoSession,
+                prompt: PromptDelegate.ColorPrompt
+            ): GeckoResult<PromptDelegate.PromptResponse> {
+                // A color input (v0.290.0). Verified against the
+                // pinned 132 AAR with javap: ColorPrompt has
+                // public defaultValue and predefinedValues;
+                // confirm(String) takes a "#rrggbb" value (the
+                // "color" bundle key), dismiss() cancels.
+                val result = GeckoResult<PromptDelegate.PromptResponse>()
+                onGeckoPickerPrompt(
+                    GeckoPickerRequest(
+                        kind = GeckoPickerKind.COLOR,
+                        title = prompt.title.orEmpty(),
+                        message = "",
+                        choices = emptyList(),
+                        defaultValue = prompt.defaultValue ?: "",
+                        minValue = "",
+                        maxValue = "",
+                        stepValue = "",
+                        predefinedColors =
+                            prompt.predefinedValues?.toList()
+                                ?: emptyList()
+                    )
+                ) { values ->
+                    try {
+                        result.complete(
+                            if (values.isNullOrEmpty()) {
+                                prompt.dismiss()
+                            } else {
+                                prompt.confirm(values.first())
                             }
                         )
                     } catch (t: Throwable) {

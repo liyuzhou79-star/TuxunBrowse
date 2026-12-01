@@ -1370,6 +1370,22 @@ class Store(private val context: Context) {
         set(value) = prefs.edit().putBoolean(KEY_BLOCK_TP_COOKIES, value).apply()
 
     /**
+     * Force zoom for Gecko tabs (v0.290.0), default OFF (the
+     * user's own call: a settings switch, never on by default):
+     * pages that forbid zooming (user-scalable=no / a maximum
+     * scale of 1) can be pinch-zoomed anyway. Gecko-only —
+     * `GeckoRuntimeSettings.setForceUserScalableEnabled` is a
+     * real runtime-level API in the pinned 132 AAR (verified
+     * with javap; the underlying pref defaults to false), and
+     * the platform WebView has no equivalent surface, so
+     * WebView tabs cannot honour it — the settings copy and
+     * the engine-difference card both say so.
+     */
+    var geckoForceZoomEnabled: Boolean
+        get() = safeBoolean(KEY_GECKO_FORCE_ZOOM, false)
+        set(value) = prefs.edit().putBoolean(KEY_GECKO_FORCE_ZOOM, value).apply()
+
+    /**
      * Disable WebRTC (v0.92.0), default OFF: stops pages from
      * opening peer connections, which can reveal the real IP
      * address behind a VPN. WebView tabs only, via the
@@ -2201,6 +2217,7 @@ class Store(private val context: Context) {
         private const val KEY_DNT = "dnt"
         private const val KEY_GPC = "gpc"
         private const val KEY_BLOCK_TP_COOKIES = "block_tp_cookies"
+        private const val KEY_GECKO_FORCE_ZOOM = "gecko_force_zoom"
         private const val KEY_WEBRTC_OFF = "webrtc_off"
         private const val KEY_FP_REGION = "fp_region"
         private const val KEY_FP_TIMEZONE = "fp_timezone"
@@ -2382,6 +2399,9 @@ data class BackupSettings(
     // Added in v0.232.0: block-third-party-cookies switch. Same
     // optional-on-read treatment as the v0.51.0 additions.
     val blockThirdPartyCookiesEnabled: Boolean? = null,
+    // Added in v0.290.0: Gecko force-zoom switch. Same
+    // optional-on-read treatment as the v0.51.0 additions.
+    val geckoForceZoomEnabled: Boolean? = null,
     // Added in v0.226.0: page-translation target language code
     // ("" never written — the exporter passes null for
     // follow-system, so an absent field keeps meaning
@@ -2412,6 +2432,9 @@ data class BackupSettings(
         if (webRtcDisabled != null) out.add("停用 WebRTC 开关")
         if (blockThirdPartyCookiesEnabled != null) {
             out.add("阻止第三方 Cookie 开关")
+        }
+        if (geckoForceZoomEnabled != null) {
+            out.add("强制缩放开关")
         }
         if (translateTargetLanguage != null) out.add("翻译目标语言")
         return out
@@ -2517,6 +2540,9 @@ fun backupToJson(
     }
     settings.blockThirdPartyCookiesEnabled?.let {
         settingsObj.put("blockThirdPartyCookiesEnabled", it)
+    }
+    settings.geckoForceZoomEnabled?.let {
+        settingsObj.put("geckoForceZoomEnabled", it)
     }
     settings.webRtcDisabled?.let {
         settingsObj.put("webRtcDisabled", it)
@@ -2706,6 +2732,7 @@ fun parseBackup(raw: String): BackupData? {
             webRtcDisabled = boolOf("webRtcDisabled"),
             blockThirdPartyCookiesEnabled =
                 boolOf("blockThirdPartyCookiesEnabled"),
+            geckoForceZoomEnabled = boolOf("geckoForceZoomEnabled"),
             translateTargetLanguage = strOf("translateTargetLanguage")
         )
     }

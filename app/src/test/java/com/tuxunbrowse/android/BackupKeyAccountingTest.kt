@@ -57,6 +57,7 @@ class BackupKeyAccountingTest {
         "reader_font_size" to Disposition.BACKUP,
         "reader_background" to Disposition.BACKUP,
         "web_dark" to Disposition.BACKUP,
+        "gecko_force_zoom" to Disposition.BACKUP,
         "startup_restore" to Disposition.BACKUP,
         "download_mode" to Disposition.BACKUP,
         "history_retention" to Disposition.BACKUP,
@@ -148,14 +149,15 @@ class BackupKeyAccountingTest {
             .substringBefore("fun parseBackup")
         val parser = src.substringAfter("fun parseBackup")
             .substringBefore("fun bookmarksToJson")
-        // The 20 settings-slice JSON names: each must be
+        // The 21 settings-slice JSON names: each must be
         // written by backupToJson and read by parseBackup —
         // a field present on only one side is a silent loss.
         val fields = listOf(
             "mainEngine", "incognitoEngine", "searchEngine",
             "adBlockEnabled", "downloadMode", "historyRetention",
             "textZoomPercent", "startupRestore", "themeMode",
-            "webDarkMode", "readerFontSize", "readerBackground",
+            "webDarkMode", "geckoForceZoomEnabled",
+            "readerFontSize", "readerBackground",
             "httpsFirstEnabled", "guardScriptEnabled",
             "trackingProtectionLevel", "doNotTrackEnabled",
             "globalPrivacyControlEnabled", "webRtcDisabled",
