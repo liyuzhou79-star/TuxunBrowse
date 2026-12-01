@@ -125,4 +125,24 @@ class SearchAndHomeRescanTest {
         ).findAll(src).count()
         assertEquals(2, calls)
     }
+
+    @Test
+    fun suggestionSurfaceIsDocumentedAsLocalOnly() {
+        val src = browserAppSource()
+        // Round-two privacy rescan (v0.286.0): the highlight
+        // helper's KDoc used to list "online suggestion rows"
+        // among the row kinds it serves. No such row kind exists
+        // — the rows are bookmark rows, the paste row and the
+        // search tail, all computed on-device — and in this
+        // surface a comment claiming an online row invites a
+        // future reader to go looking for (or worse, to build)
+        // an outbound suggestion path. The claim stays out.
+        assertFalse(src.contains("online suggestion"))
+        // The highlight helper itself serves exactly the local
+        // rows: one definition plus six call sites (bookmark
+        // title/URL and the search tail, on both surfaces).
+        assertEquals(
+            7, Regex("highlightMatchedText\\(").findAll(src).count()
+        )
+    }
 }

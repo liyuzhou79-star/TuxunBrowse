@@ -570,9 +570,10 @@ private data class GeckoClipboardPermissionState(
  * picked out in the theme colour at semi-bold weight (v0.68.0).
  * The match itself is decided by the pure [matchRange] function
  * (case-insensitive, first occurrence); with no match the text is
- * returned unchanged. Used by every suggestion row on both
+ * returned unchanged. Used by the local suggestion rows on both
  * surfaces — address bar and home search box: bookmark rows (title
- * and URL), online suggestion rows and the "search this" tail row.
+ * and URL) and the "search this" tail row. Every suggestion row is
+ * computed on-device; there is no online suggestion surface.
  */
 private fun highlightMatchedText(
     text: String,
