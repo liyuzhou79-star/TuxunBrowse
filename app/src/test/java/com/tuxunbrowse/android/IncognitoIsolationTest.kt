@@ -35,6 +35,14 @@ import java.io.File
  *    callback with the incognito flag, the recently-closed
  *    stack skips incognito tabs, and the thumbnail capture
  *    choke point refuses incognito tabs in both engines.
+ * 4. The incognito session's site-permission answers live in
+ *    a plain remember map: never persisted, and — contrary to
+ *    the map's original comment — not cleared when the last
+ *    incognito tab closes (nothing calls clear on it); they
+ *    are forgotten when the process ends. The comment by the
+ *    map was corrected to say exactly that in v0.289.0, and
+ *    the pin below keeps the stale wording from drifting
+ *    back.
  */
 class IncognitoIsolationTest {
 
@@ -141,6 +149,34 @@ class IncognitoIsolationTest {
             tc.contains(
                 "if (geckoLoadCommitted && !incognito &&"
             ) && tc.contains("onVisit(geckoLoadTitle, url)")
+        )
+    }
+
+    @Test
+    fun incognitoPermissionAnswersLiveAndDieWithTheProcess() {
+        val app = browserAppText()
+        assertTrue(
+            "the incognito decision map must stay a plain " +
+                "remember map (memory only, never persisted)",
+            app.contains(
+                "val incognitoSitePermissions = remember {"
+            )
+        )
+        assertTrue(
+            "nothing may clear the incognito decision map " +
+                "when tabs close",
+            !app.contains("incognitoSitePermissions.clear()")
+        )
+        assertTrue(
+            "the map's comment must name the real forgetting " +
+                "point — the process ending, not the last " +
+                "incognito tab closing (stale wording corrected " +
+                "in v0.289.0)",
+            app.contains(
+                "answers are forgotten only when the process ends"
+            ) && !app.contains(
+                "the last incognito tab forgets every answer"
+            )
         )
     }
 

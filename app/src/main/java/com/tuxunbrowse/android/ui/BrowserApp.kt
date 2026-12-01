@@ -941,8 +941,10 @@ fun BrowserApp(
     // the queue behind it (a page can ask while another page's
     // dialog owns the stage — it waits, like the clipboard queue,
     // instead of being refused), and the incognito session's own
-    // decision map, which is deliberately plain memory: closing
-    // the last incognito tab forgets every answer it collected.
+    // decision map, which is deliberately plain memory: never
+    // written to disk and never cleared when tabs close — its
+    // answers are forgotten only when the process ends and the
+    // composition holding the map goes with it (v0.289.0).
     var sitePermissionPrompt by remember {
         mutableStateOf<SitePermissionPromptState?>(null)
     }
