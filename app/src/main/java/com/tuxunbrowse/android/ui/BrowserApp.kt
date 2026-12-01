@@ -3199,12 +3199,13 @@ fun BrowserApp(
         // URL set snapshotted here — the old main-thread merge
         // scanned the whole live list once per imported row
         // (quadratic; a large desktop export froze the UI).
-        // The main thread only appends the decided rows.
+        // The main thread appends the decided rows, re-checked
+        // against the live set at the append point (v0.287.0).
         appScope.launch {
             try {
                 val existingUrls =
                     bookmarks.map { it.url }.toHashSet()
-                val (toAdd, skipped) =
+                val (toAdd, parseSkipped) =
                     withContext(Dispatchers.Default) {
                         val raw = readImportFileText(context, uri)
                         val head = raw.trimStart()
@@ -3235,9 +3236,29 @@ fun BrowserApp(
                         )
                         newOnes to (bad + dupes)
                     }
+                // Append-point recheck (v0.287.0 concurrency
+                // rescan): the merge decision above was made
+                // against a snapshot of the bookmark URLs taken
+                // before the background parse. A large export's
+                // parse can take seconds, and the main thread
+                // stays interactive throughout — the user can
+                // star the open tab, bookmark every tab, or
+                // confirm a backup restore, any of which may add
+                // a URL the file also carries. Re-running the
+                // same pure pass against the live set here —
+                // still on the main thread, with no suspension
+                // between this check and the append below —
+                // keeps the import's no-duplicates promise in
+                // that window too. The extra drops join the
+                // skipped count, so the reported numbers stay
+                // honest.
+                val (toAppend, staleDupes) = selectNewBookmarks(
+                    bookmarks.map { it.url }.toHashSet(), toAdd
+                )
                 val imported = toAdd
-                val added = toAdd.size
-                bookmarks.addAll(toAdd)
+                val added = toAppend.size
+                val skipped = parseSkipped + staleDupes
+                bookmarks.addAll(toAppend)
                 if (added > 0) store.saveBookmarks(bookmarks)
                 android.widget.Toast.makeText(
                     context,

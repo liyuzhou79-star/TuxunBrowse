@@ -1,5 +1,7 @@
 package com.tuxunbrowse.android
 
+import com.tuxunbrowse.android.data.Bookmark
+import com.tuxunbrowse.android.data.selectNewBookmarks
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -127,5 +129,79 @@ class ConcurrencyRescanTest {
         assertEquals(
             5, src.split("synchronized(blockedCounterLock)").size - 1
         )
+    }
+
+    // Round 2 (v0.287.0). The bookmark import's merge decision
+    // is computed on a background dispatcher against a URL
+    // snapshot taken before the parse; the parse of a large
+    // export takes seconds while the main thread stays
+    // interactive, so the live list can gain a URL the file
+    // also carries (starring the open tab, bookmarking every
+    // tab, confirming a backup restore). The append point now
+    // re-runs the same pure pass against the live set — main
+    // thread, no suspension between check and append — and
+    // folds the extra drops into the reported skipped count.
+    // Pinned by source shape plus the two-pass behaviour below.
+
+    private fun browserAppSource(): String = sourceOf(
+        "src/main/java/com/tuxunbrowse/android/ui/BrowserApp.kt"
+    )
+
+    private fun bookmarkImportWindow(): String {
+        val src = browserAppSource()
+        val start = src.indexOf("val importBookmarksLauncher")
+        val end = src.indexOf("val importBackupLauncher")
+        assertTrue("import launcher window", start >= 0 && end > start)
+        return src.substring(start, end)
+    }
+
+    @Test
+    fun bookmarkImportRechecksAgainstTheLiveSetAtTheAppendPoint() {
+        val body = bookmarkImportWindow()
+        // Decision pass on the background dispatcher plus the
+        // append-point recheck: exactly two merge passes.
+        assertEquals(2, body.split("selectNewBookmarks(").size - 1)
+        assertTrue(
+            body.contains("val (toAppend, staleDupes) = selectNewBookmarks(")
+        )
+        // The append consumes the rechecked rows, never the
+        // stale decision, and the recheck precedes the append.
+        assertTrue(body.contains("bookmarks.addAll(toAppend)"))
+        assertTrue(!body.contains("bookmarks.addAll(toAdd)"))
+        assertTrue(
+            body.indexOf("val (toAppend, staleDupes)") <
+                body.indexOf("bookmarks.addAll(toAppend)")
+        )
+        // The reported skipped count folds the append-point
+        // drops in, so the result toast stays honest.
+        assertTrue(body.contains("val skipped = parseSkipped + staleDupes"))
+    }
+
+    @Test
+    fun twoPassMergeDropsRowsAddedDuringTheParse() {
+        fun bm(url: String) = Bookmark(url, url)
+        val file = listOf(
+            bm("https://a.example"),
+            bm("https://b.example"),
+            bm("https://c.example")
+        )
+        // Pass 1, against the snapshot taken before the parse:
+        // nothing bookmarked yet, everything is new.
+        val (decided, parseSkipped) =
+            selectNewBookmarks(emptySet(), file)
+        assertEquals(3, decided.size)
+        assertEquals(0, parseSkipped)
+        // During the parse the user stars the open tab, which
+        // the file also carries; the live set now holds it.
+        val liveUrls = setOf("https://b.example")
+        // Pass 2 at the append point drops exactly that row.
+        val (toAppend, staleDupes) =
+            selectNewBookmarks(liveUrls, decided)
+        assertEquals(
+            listOf("https://a.example", "https://c.example"),
+            toAppend.map { it.url }
+        )
+        assertEquals(1, staleDupes)
+        assertEquals(1, parseSkipped + staleDupes)
     }
 }
