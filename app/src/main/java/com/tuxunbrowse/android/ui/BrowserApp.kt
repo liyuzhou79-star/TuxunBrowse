@@ -573,7 +573,8 @@ private data class GeckoClipboardPermissionState(
  * returned unchanged. Used by the local suggestion rows on both
  * surfaces — address bar and home search box: bookmark rows (title
  * and URL) and the "search this" tail row. Every suggestion row is
- * computed on-device; there is no online suggestion surface.
+ * computed on-device; no typed text ever leaves the device to
+ * produce one.
  */
 private fun highlightMatchedText(
     text: String,

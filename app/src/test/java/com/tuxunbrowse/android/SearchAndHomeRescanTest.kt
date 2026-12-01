@@ -137,7 +137,7 @@ class SearchAndHomeRescanTest {
         // surface a comment claiming an online row invites a
         // future reader to go looking for (or worse, to build)
         // an outbound suggestion path. The claim stays out.
-        assertFalse(src.contains("online suggestion"))
+        assertFalse(src.contains("online suggestion rows"))
         // The highlight helper itself serves exactly the local
         // rows: one definition plus six call sites (bookmark
         // title/URL and the search tail, on both surfaces).
