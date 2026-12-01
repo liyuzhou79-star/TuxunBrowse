@@ -3172,10 +3172,14 @@ fun BrowserApp(
     // decision is computed against a URL snapshot taken when the
     // picked file starts parsing, and reading + parsing a large
     // file runs on a background dispatcher — a second file picked
-    // while the first is still parsing would be decided against
-    // the same stale snapshot, so its rows would be added a second
-    // time and the skipped count it reports would be wrong. The
-    // second pick is refused with a plain busy note instead.
+    // meanwhile would race the first one's parse and result
+    // toast, so it is refused up front with a plain busy note.
+    // The snapshot decision is not the last word, though: since
+    // v0.287.0 the append point re-checks the decided rows
+    // against the live URL set, so anything that changed the
+    // live list while the parse was running (the user starring
+    // the open tab, a backup restore) is dropped there and
+    // counted as skipped.
     var importingBookmarks by remember { mutableStateOf(false) }
     val importBookmarksLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()

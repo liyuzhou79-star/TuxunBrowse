@@ -99,6 +99,24 @@ class FeedbackRescanTest {
     }
 
     @Test
+    fun busyGuardCommentNamesTheAppendPointSecondLayer() {
+        val body = segment(
+            browserAppSource(),
+            "// One import at a time",
+            "var importingBookmarks"
+        )
+        // The guard's rationale comment must stay two-layer
+        // honest: the busy refusal up front, and the append-point
+        // recheck behind it. The pre-v0.287.0 wording claimed an
+        // unguarded second import's rows would simply be added a
+        // second time — the recheck no longer allows that, so the
+        // stale sole rationale must not come back.
+        assertTrue(body.contains("append point"))
+        assertTrue(body.contains("v0.287.0"))
+        assertTrue(!body.contains("would be added a second"))
+    }
+
+    @Test
     fun bookmarkImportResultFeedbackKeepsItsShape() {
         val body = segment(
             browserAppSource(),
