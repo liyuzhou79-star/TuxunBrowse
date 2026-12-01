@@ -3166,10 +3166,27 @@ fun BrowserApp(
     // every desktop browser exports — told apart by sniffing the
     // content, not the file name. Merged in with duplicates (same
     // URL, against existing bookmarks and within the file) skipped.
+    // One import at a time (v0.285.0 feedback rescan): the merge
+    // decision is computed against a URL snapshot taken when the
+    // picked file starts parsing, and reading + parsing a large
+    // file runs on a background dispatcher — a second file picked
+    // while the first is still parsing would be decided against
+    // the same stale snapshot, so its rows would be added a second
+    // time and the skipped count it reports would be wrong. The
+    // second pick is refused with a plain busy note instead.
+    var importingBookmarks by remember { mutableStateOf(false) }
     val importBookmarksLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
+        if (importingBookmarks) {
+            android.widget.Toast.makeText(
+                context, "上一个文件还在导入中，等它完成后再导入",
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+            return@rememberLauncherForActivityResult
+        }
+        importingBookmarks = true
         // Threading (v0.167.0): the read (up to the 8M-char cap,
         // through the content provider) and the parse run on a
         // background dispatcher; only the merge into the live
@@ -3234,6 +3251,8 @@ fun BrowserApp(
                     context, "文件有问题，没导入任何书签，请换一个文件重试",
                     android.widget.Toast.LENGTH_LONG
                 ).show()
+            } finally {
+                importingBookmarks = false
             }
         }
     }
